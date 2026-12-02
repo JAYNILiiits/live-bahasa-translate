@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+models/
+logs/
+results/
+samples/
+access.json
+links.txt
+*.wav
+!samples_synth/*.wav
+.venv/
+terms.txt

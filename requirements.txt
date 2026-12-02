@@ -1,0 +1,18 @@
+# Python 3.11 or 3.12 recommended (3.14 may lack wheels for ctranslate2 / torch)
+faster-whisper>=1.1.0
+ctranslate2>=4.5.0
+transformers>=4.40
+sentencepiece
+torch
+silero-vad
+PyAudioWPatch
+numpy
+scipy
+psutil
+jiwer
+sacrebleu
+soundfile
+# CUDA 12 runtime libraries for CTranslate2 on Windows (no CUDA toolkit install needed)
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
+websockets>=13

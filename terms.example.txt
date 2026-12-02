@@ -1,0 +1,4 @@
+# One domain term per line. Optional TAB then the English form to force in the output.
+# Copy to terms.txt, fill with the real BMI terms, run with:  --terms terms.txt
+BMI
+# penjualan	sales

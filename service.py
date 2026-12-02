@@ -35,6 +35,7 @@ import argparse
 import asyncio
 import collections
 import hashlib
+from http.cookies import SimpleCookie
 import hmac
 import json
 import queue
@@ -56,13 +57,15 @@ import live_translate as L  # noqa: E402
 # --------------------------------------------------------------------- access ---
 class Access:
     def __init__(self, path):
-        self.path, self._mtime, self._users = Path(path), 0.0, {}
+        self.path, self._mtime, self._users = Path(path), None, {}
+        self.lock, self.claims, self.raw = threading.Lock(), {}, {}
 
     def _load(self):
         try:
-            m = self.path.stat().st_mtime
+            st = self.path.stat()
+            m = (st.st_mtime_ns, st.st_size)
         except FileNotFoundError:
-            self._users, self._mtime = {}, 0.0
+            self._users, self._mtime = {}, None
             return
         if m != self._mtime:
             data = json.loads(self.path.read_text(encoding="utf-8"))
@@ -75,6 +78,90 @@ class Access:
         self._load()
         return self._users.get(hashlib.sha256(token.encode()).hexdigest())
 
+    # ---- one device + one tab per viewer link (in memory only) ----
+    def claim(self, user, cid, tab):
+        """First browser to use a viewer link owns it; only one tab of that browser may be live at a time."""
+        if user.get("role") != "viewer":
+            return "ok", None
+        sha, now = user["sha256"], time.monotonic()
+        with self.lock:
+            c = self.claims.get(sha)
+            if c is None:
+                new = secrets.token_urlsafe(16)
+                self.claims[sha] = {"cid": new, "tab": tab, "last": now}
+                return "ok", new
+            if not cid or not hmac.compare_digest(cid, c["cid"]):
+                return "device", None
+            if c["tab"] != tab and now - c["last"] < 20:
+                return "tab", None
+            c["tab"], c["last"] = tab, now
+            return "ok", None
+
+    def touch(self, user, tab):
+        with self.lock:
+            c = self.claims.get(user.get("sha256"))
+            if c and c["tab"] == tab:
+                c["last"] = time.monotonic()
+
+    # ---- member management (admin page) ----
+    def members(self):
+        self._load()
+        now, out = time.monotonic(), []
+        for sha, u in self._users.items():
+            if u.get("role") != "viewer":
+                continue
+            c = self.claims.get(sha)
+            out.append({"id": sha[:12], "name": u["name"], "token": self.raw.get(sha),
+                        "status": "unused" if not c else ("active" if now - c["last"] < 20 else "claimed")})
+        return out
+
+    def _rw(self, fn):
+        with self.lock:
+            d = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {"users": []}
+            res = fn(d)
+            self.path.write_text(json.dumps(d, indent=2), encoding="utf-8")
+            self._mtime = None
+            return res
+
+    def add_member(self, name):
+        tok = secrets.token_urlsafe(24)
+        h = hashlib.sha256(tok.encode()).hexdigest()
+        def fn(d):
+            d["users"].append({"name": name, "role": "viewer", "sha256": h,
+                               "created": time.strftime("%Y-%m-%dT%H:%M:%S")})
+        self._rw(fn)
+        self.raw[h] = tok
+        return h[:12], tok
+
+    def regen(self, mid):
+        tok = secrets.token_urlsafe(24)
+        h = hashlib.sha256(tok.encode()).hexdigest()
+        box = {}
+        def fn(d):
+            for u in d["users"]:
+                if u["sha256"].startswith(mid) and u.get("role") == "viewer" and not u.get("disabled"):
+                    box["old"], box["name"], u["sha256"] = u["sha256"], u["name"], h
+        self._rw(fn)
+        if "old" not in box:
+            return None
+        self.claims.pop(box["old"], None)
+        self.raw.pop(box["old"], None)
+        self.raw[h] = tok
+        return box["name"], tok
+
+    def remove(self, mid):
+        box = {}
+        def fn(d):
+            for u in d["users"]:
+                if u["sha256"].startswith(mid) and u.get("role") == "viewer":
+                    u["disabled"] = True
+                    box["n"], box["sha"] = u["name"], u["sha256"]
+        self._rw(fn)
+        if "sha" in box:
+            self.claims.pop(box["sha"], None)
+            self.raw.pop(box["sha"], None)
+        return box.get("n")
+
     @staticmethod
     def add(path, name, role):
         token = secrets.token_urlsafe(24)
@@ -85,6 +172,13 @@ class Access:
                               "created": time.strftime("%Y-%m-%dT%H:%M:%S")})
         p.write_text(json.dumps(data, indent=2), encoding="utf-8")
         return token
+
+
+def _public_url():
+    try:
+        return Path("public_url.txt").read_text(encoding="utf-8").strip().rstrip("/")
+    except Exception:
+        return ""
 
 
 class Audit:
@@ -118,9 +212,11 @@ PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=
 padding:20px}.l{margin:0 0 16px}.s{color:#8a96a3;font-size:17px}.e{font-weight:600}.n{color:#6f7b87;
 font-size:15px}#bar{position:sticky;top:0;background:#101418;padding-bottom:8px;font-size:16px}
 button{font:inherit;padding:4px 14px;margin-left:10px;cursor:pointer}.off{color:#e8a33d}
-#p{color:#9aa7b4;font-style:italic;min-height:1.4em}</style>
+#p{color:#9aa7b4;font-style:italic;min-height:1.4em}
+#adm{display:none;margin-top:28px;border-top:1px solid #2a343f;padding-top:14px;font-size:16px}
+#adm input{font:inherit;padding:4px 8px}#adm .m{margin:10px 0;word-break:break-all}#adm button{font-size:14px;margin-left:6px}</style>
 <div id=bar><span id=st>connecting</span><button id=tg style=display:none></button></div>
-<div id=c></div><div id=p></div>
+<div id=c></div><div id=p></div><div id=adm></div>
 <script>const q=location.search,c=document.getElementById('c'),st=document.getElementById('st'),
 tg=document.getElementById('tg'),pp=document.getElementById('p');let on=true,admin=false,got=false,seq=-1,es=null;
 function show(){st.textContent=on?'Translation ON':'Translation OFF';st.className=on?'':'off';
@@ -132,16 +228,31 @@ if(d.kind!='final')return;pp.textContent='';const n=document.createElement('div'
 n.innerHTML='<div class=n></div><div class=s></div><div class=e></div>';
 n.children[0].textContent=d.name||'';n.children[1].textContent=d.src;n.children[2].textContent=d.en;
 c.appendChild(n);while(c.children.length>5)c.removeChild(c.firstChild)}
-fetch('/api/me'+q).then(r=>r.ok?r.json():Promise.reject()).then(m=>{admin=m.role=='admin';on=m.enabled;show()})
-.catch(()=>{st.textContent='Not authorised'});
-tg.onclick=()=>fetch('/api/control'+q,{method:'POST',body:JSON.stringify({enabled:!on})});
-let pv=-1;function poll(){if(seq==-2)return;fetch('/poll'+(q?q+'&':'?')+'since='+seq+'&pv='+pv+'&wait=1').then(r=>{
-if(r.status==401){st.textContent='Access removed or not authorised';seq=-2;return Promise.reject()}return r.json()})
+const tab=Math.random().toString(36).slice(2),Q=q+(q?'&':'?')+'tab='+tab;let pub='';
+fetch('/api/me'+Q).then(r=>r.ok?r.json():r.json().then(j=>Promise.reject(j))).then(m=>{admin=m.role=='admin';on=m.enabled;pub=m.public||'';show();if(admin)initAdm()})
+.catch(j=>{st.textContent=(j&&j.message)||'Not authorised';seq=-2;if(es)es.close()});
+function api(a,b){return fetch('/api/members/'+a+Q,{method:'POST',body:JSON.stringify(b||{})}).then(r=>r.json())}
+function bt(p,t,f){const b=document.createElement('button');b.textContent=t;b.onclick=f;p.appendChild(b)}
+function initAdm(){const a=document.getElementById('adm');a.style.display='block';
+a.innerHTML='<b>Members</b> (each gets a private link: one device, one tab) <input id=nm placeholder="Name"> <button id=ad>Add</button><div id=ml></div>';
+document.getElementById('ad').onclick=()=>{const n=document.getElementById('nm').value.trim();if(!n)return;
+api('add',{name:n}).then(()=>{document.getElementById('nm').value='';refresh()})};refresh();setInterval(refresh,3000)}
+function refresh(){fetch('/api/members'+Q).then(r=>r.json()).then(d=>{pub=d.public||pub;const ml=document.getElementById('ml');ml.innerHTML='';
+if(!d.members.length)ml.textContent='No members yet.';
+d.members.forEach(m=>{const x=document.createElement('div');x.className='m';const h=document.createElement('b');h.textContent=m.name;x.appendChild(h);
+const s=document.createElement('span');s.className='n';s.textContent='  ['+m.status+'] ';x.appendChild(s);
+if(m.token){const link=(pub||location.origin)+'/?token='+m.token;bt(x,'Copy link',()=>navigator.clipboard.writeText(link))}
+bt(x,'New link',()=>api('regen',{id:m.id}).then(refresh));
+bt(x,'Remove',()=>{if(confirm('Remove '+m.name+'?'))api('remove',{id:m.id}).then(refresh)});ml.appendChild(x)})})}
+tg.onclick=()=>fetch('/api/control'+Q,{method:'POST',body:JSON.stringify({enabled:!on})});
+let pv=-1;function poll(){if(seq==-2)return;fetch('/poll'+Q+'&since='+seq+'&pv='+pv+'&wait=1').then(r=>{
+if(r.status==401){st.textContent='Access removed or not authorised';seq=-2;return Promise.reject()}
+if(r.status==403||r.status==409){return r.json().then(j=>{st.textContent=j.message;seq=-2;return Promise.reject()})}return r.json()})
 .then(d=>{on=d.enabled;show();if(seq>=0)d.events.forEach(handle);seq=d.seq;pv=d.pseq;
 if(d.partial&&on)pp.textContent=d.partial.en||d.partial.src||'';else if(!d.partial)pp.textContent='';
 poll()}).catch(()=>{if(seq!=-2)setTimeout(poll,1500)})}
 function startPoll(){if(es)es.close();poll()}
-es=new EventSource('/events'+q);
+es=new EventSource('/events'+Q);
 es.onmessage=m=>{got=true;handle(JSON.parse(m.data))};
 es.onerror=()=>{if(!got)startPoll()};
 setTimeout(()=>{if(!got)startPoll()},2500);</script>"""
@@ -180,8 +291,35 @@ def sse(msg):
 
 def make_handler(access, state, hub, audit):
     class H(BaseHTTPRequestHandler):
+        _cookie = None
+        _tab = ""
+
         def log_message(self, *a):
             pass
+
+        def _lock(self, user):
+            ck = SimpleCookie(self.headers.get("Cookie", ""))
+            name = "lbt" + user["sha256"][:8]
+            cid = ck[name].value if name in ck else ""
+            self._tab = parse_qs(urlparse(self.path).query).get("tab", [""])[0]
+            st, new = access.claim(user, cid, self._tab)
+            if new:
+                self._cookie = f"{name}={new}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400"
+            if st == "device":
+                audit(user["name"], "denied_other_device")
+                self._send(403, {"error": "device", "message": "This link is already in use on another device. Ask the admin for a new link."})
+                return False
+            if st == "tab":
+                self._send(409, {"error": "tab", "message": "This link is open in another tab. Close that tab first."})
+                return False
+            return True
+
+        def _body(self):
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                return json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                return {}
 
         def _auth(self):
             q = parse_qs(urlparse(self.path).query)
@@ -195,6 +333,8 @@ def make_handler(access, state, hub, audit):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(b)))
             self.send_header("Cache-Control", "no-store")
+            if self._cookie:
+                self.send_header("Set-Cookie", self._cookie)
             self.end_headers()
             self.wfile.write(b)
 
@@ -206,8 +346,15 @@ def make_handler(access, state, hub, audit):
             if not user:
                 audit("anonymous", "denied", path=path)
                 return self._send(401, {"error": "not authorised"})
+            if path in ("/api/me", "/poll", "/events") and not self._lock(user):
+                return
+            if path == "/api/members":
+                if user["role"] != "admin":
+                    return self._send(403, {"error": "admin only"})
+                return self._send(200, {"members": access.members(), "public": _public_url()})
             if path == "/api/me":
-                return self._send(200, {"name": user["name"], "role": user["role"], "enabled": state.enabled})
+                return self._send(200, {"name": user["name"], "role": user["role"], "enabled": state.enabled,
+                                        "public": _public_url() if user["role"] == "admin" else ""})
             if path == "/poll":
                 qs = parse_qs(urlparse(self.path).query)
                 try:
@@ -237,6 +384,8 @@ def make_handler(access, state, hub, audit):
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache, no-transform")
             self.send_header("X-Accel-Buffering", "no")
+            if self._cookie:
+                self.send_header("Set-Cookie", self._cookie)
             self.end_headers()
             q = queue.Queue()
             with hub.lock:
@@ -249,6 +398,7 @@ def make_handler(access, state, hub, audit):
                         out = sse(q.get(timeout=5))
                     except queue.Empty:
                         out = b": ping\n\n"
+                    access.touch(user, self._tab)
                     if not access.check(tok):  # revoked while connected
                         self.wfile.write(sse({"kind": "revoked"}))
                         audit(user["name"], "viewer_revoked")
@@ -264,22 +414,41 @@ def make_handler(access, state, hub, audit):
                 audit(user["name"], "viewer_disconnect")
 
         def do_POST(self):
-            if urlparse(self.path).path != "/api/control":
+            path = urlparse(self.path).path
+            if path != "/api/control" and not path.startswith("/api/members/"):
                 return self._send(404, {"error": "not found"})
             user, _ = self._auth()
             if not user:
-                audit("anonymous", "denied", path="/api/control")
+                audit("anonymous", "denied", path=path)
                 return self._send(401, {"error": "not authorised"})
             if user["role"] != "admin":
                 audit(user["name"], "denied_control")
                 return self._send(403, {"error": "admin only"})
-            try:
-                n = int(self.headers.get("Content-Length", 0))
-                enabled = bool(json.loads(self.rfile.read(n) or b"{}")["enabled"])
-            except Exception:
-                return self._send(400, {"error": 'send {"enabled": true|false}'})
-            state.set(enabled, user["name"])
-            return self._send(200, {"enabled": state.enabled})
+            body = self._body()
+            if path == "/api/control":
+                if "enabled" not in body:
+                    return self._send(400, {"error": 'send {"enabled": true|false}'})
+                state.set(bool(body["enabled"]), user["name"])
+                return self._send(200, {"enabled": state.enabled})
+            act = path.rsplit("/", 1)[1]
+            if act == "add":
+                name = str(body.get("name", "")).strip()[:40]
+                if not name:
+                    return self._send(400, {"error": "name required"})
+                mid, tok = access.add_member(name)
+                audit(user["name"], "member_added", member=name)
+                return self._send(200, {"id": mid, "token": tok})
+            if act == "regen":
+                r = access.regen(str(body.get("id", "")))
+                if not r:
+                    return self._send(404, {"error": "no such member"})
+                audit(user["name"], "member_new_link", member=r[0])
+                return self._send(200, {"token": r[1]})
+            if act == "remove":
+                n = access.remove(str(body.get("id", "")))
+                audit(user["name"], "member_removed", member=n or "?")
+                return self._send(200 if n else 404, {"removed": n})
+            return self._send(404, {"error": "not found"})
 
     return H
 

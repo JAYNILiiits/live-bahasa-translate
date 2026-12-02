@@ -67,12 +67,19 @@ if ($AsrModel) { $svcArgs += @("--asr-model", $AsrModel) }
 $svcArgs += @("--beam", "$Beam")
 if ($CartUrl) { $svcArgs += @("--cart-url", "`"$CartUrl`"") }
 Write-Host "Starting caption service (model loading takes up to a minute)..." -ForegroundColor Cyan
-$svc = Start-Process -FilePath "python" -ArgumentList $svcArgs -PassThru -WorkingDirectory $PSScriptRoot
+$flag = Join-Path $env:TEMP "lbt_dead.flag"
+Remove-Item $flag -ErrorAction SilentlyContinue
+$argStr = ($svcArgs | ForEach-Object { if ($_ -match '\s' -and $_ -notmatch '^"') { "`"$_`"" } else { $_ } }) -join " "
+$bat = Join-Path $env:TEMP "lbt_run_service.bat"
+@("@echo off", "cd /d `"$PSScriptRoot`"", "python $argStr", "echo x > `"$flag`"", "echo.",
+  "echo SERVICE STOPPED. Read the error above, then press a key to close.", "pause") | Set-Content -Path $bat -Encoding ASCII
+# own window; it stays open after a crash so the error can be read
+$svc = Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "`"$bat`"") -PassThru
 $tun = $null
 try {
     $ready = $false
     for ($i = 0; $i -lt 120; $i++) {
-        if ($svc.HasExited) { Fail "The caption service stopped. Read its window for the error." }
+        if ($svc.HasExited -or (Test-Path $flag)) { Fail "The caption service stopped. Read its window for the error (often: GPU out of memory, try -Model light)." }
         if (Up "http://127.0.0.1:$port/") { $ready = $true; break }
         Start-Sleep -Seconds 2
     }
@@ -95,6 +102,7 @@ try {
         if (-not $base) { Write-Host "Could not get a public link; continuing on this laptop only." -ForegroundColor Yellow }
     }
 
+    if ($base) { Set-Content -Path (Join-Path $PSScriptRoot "public_url.txt") -Value $base -Encoding ASCII }
     $out = @()
     $out += "Admin (you, this laptop):  http://127.0.0.1:$port/?token=$($admin.Token)"
     foreach ($p in ($people | Where-Object { $_.Role -eq "viewer" })) {
@@ -106,7 +114,7 @@ try {
     Write-Host "=============== READY ===============" -ForegroundColor Green
     $out | ForEach-Object { Write-Host $_ }
     Write-Host "(also saved in links.txt - it holds live tokens, do not share the file)"
-    Write-Host "Share only the viewer links. Keep the Admin link to yourself." -ForegroundColor Yellow
+    Write-Host "Share only the viewer links. Keep the Admin link to yourself. On the Admin page you can add people and give each a private link." -ForegroundColor Yellow
     Write-Host "Play the call / a Bahasa video through the speakers; captions appear on the pages."
     Write-Host "======================================"
     Start-Process "http://127.0.0.1:$port/?token=$($admin.Token)"
@@ -114,7 +122,8 @@ try {
 }
 finally {
     if ($tun -and -not $tun.HasExited) { Stop-Process -Id $tun.Id -Force -ErrorAction SilentlyContinue }
-    if ($svc -and -not $svc.HasExited) { Stop-Process -Id $svc.Id -Force -ErrorAction SilentlyContinue }
+    if ($svc) { & taskkill /PID $svc.Id /T /F 2>$null | Out-Null }
+    Remove-Item (Join-Path $PSScriptRoot "public_url.txt") -ErrorAction SilentlyContinue
     Remove-Item (Join-Path $PSScriptRoot "links.txt") -ErrorAction SilentlyContinue
     Write-Host "Stopped. All links are now dead." -ForegroundColor Cyan
 }

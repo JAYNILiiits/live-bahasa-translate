@@ -428,9 +428,19 @@ class Worker(threading.Thread):
         self.partial_mt = False  # also translate partials (live interim English)
         self.last_src = ""
         self.n = 0
+        self.loading = False  # True while the engine manager swaps models: audio is dropped, not queued
 
     def run(self):
         while True:
+            if self.loading or self.asr is None or self.mt is None:
+                for q in (self.finals, self.partial):
+                    try:
+                        while True:
+                            q.get_nowait()
+                    except queue.Empty:
+                        pass
+                time.sleep(0.05)
+                continue
             seg = None
             try:
                 seg = self.finals.get(timeout=0.01)

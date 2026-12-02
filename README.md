@@ -1,7 +1,7 @@
 # Live Bahasa Indonesia → English captions
 
-Live captions for Teams calls, or any audio your Windows PC plays. Bahasa Indonesia goes in, English text comes out
-in about 1 to 3 seconds. It runs **entirely on your own PC and GPU**: free, no limits, no keys, no accounts, nothing recorded.
+Live captions for Teams calls, or any audio a Windows PC plays. Bahasa Indonesia goes in, English text comes out
+within a few seconds. It runs **on your own PC and GPU**: no usage limit, no API keys, no accounts, nothing recorded.
 
 ## Start in one command
 
@@ -11,73 +11,79 @@ Open **PowerShell** and paste:
 irm https://raw.githubusercontent.com/JAYNILiiits/live-bahasa-translate/main/install.ps1 | iex
 ```
 
-That installs Python if needed, downloads this repo, installs the packages, picks a model that fits your GPU
-(6 GB or more: accurate model, otherwise the light one), and starts everything. The first run downloads the models;
-after that it starts in seconds. Your Admin page opens in the browser when it is ready.
-
+This installs Python if it is missing, downloads the project, installs the packages, picks the model profile that fits
+your GPU, starts the service and opens the **Admin page**. The first run downloads the models; later starts take seconds.
 Already have the folder? Run `.\start.bat` inside it.
 
-## What you need
+## Pick a model for your hardware
 
-- Windows 10 or 11, Python 3.10+ (the installer adds it), an NVIDIA GPU recommended (CPU works but is slow).
-- About 6 GB free disk for models. Internet for the first run only (and for the viewer link).
+The Admin page has a **Model** tab. It shows your GPU, its memory, and a profile for each size. Switch live; captions
+pause for a moment while the new models load. If a profile does not fit, the service drops to the next lighter one by itself.
+
+| Profile | GPU memory | Speech model | Translation | Use it when |
+|---|---|---|---|---|
+| CPU only | none | Whisper small (int8) | NLLB-600M / Opus-MT | no NVIDIA GPU; slower |
+| Lite | 2 GB+ | Whisper small | 600M | very small GPU |
+| **Balanced** | 4 GB+ | Whisper small, wider beam | 600M | **default for 4 GB cards** |
+| Accurate | 6 GB+ | Whisper large-v3-turbo | 600M | fewer wrong words, about 1 s slower |
+| Pro | 8 GB+ | large-v3-turbo (fp16) | NLLB-1.3B | best quality at live speed |
+| Max | 12 GB+ | Whisper large-v3 | NLLB-1.3B | highest accuracy, more delay |
+
+`python profiles.py` prints what suits this PC. Force one with `.\start.bat -Profile accurate`.
+GPU-memory figures are planning estimates; the Admin page shows the real figure after loading.
+Measured so far (12 synthetic clips, GTX 1650 4 GB): Whisper small 0.51 s per clip, WER 0.288; large-v3-turbo 1.63 s, WER 0.068.
+Accuracy on real Teams calls is not measured yet.
 
 ## Using it
 
-1. Start it (above). The **Admin page** opens. Keep the PowerShell window open; press Enter in it to stop everything.
-2. In Admin, open **Audio sources** and pick the **Call audio** device Teams plays through (for example
-   "Speakers (Realtek) [Loopback]" or "FxSound Speakers [Loopback]"), then **Apply**. It can be changed live.
-3. Join your Teams call (desktop app or browser). Captions appear on the Admin page.
-4. **Mute mic / Unmute mic** at the top controls whether your own voice is translated. **Turn off / Turn on** pauses all translation.
-5. To let others watch, add them under **Members**. Each person gets a private link (Copy link). Share it with them only.
-
-Useful options:
+1. Start it. The Admin page opens; the PowerShell window must stay open (press Enter there to stop everything).
+2. **Audio** tab: choose the **Call audio** device Teams plays through (for example "Speakers … [Loopback]"), **Apply**.
+   Optional: turn on your microphone, and **Mute mic** to keep your own voice out.
+3. Join the Teams call. Captions appear on the left. A–/A+ change text size; **Bahasa** shows or hides the original line.
+4. **People** tab: add a name, copy that person's private link, send it to them only.
 
 | Command | What it does |
 |---|---|
-| `.\start.bat -Viewers "Vidya,Rahul"` | Creates a private link per name at start |
-| `.\start.bat -Model turbo` | Big accurate model (needs about 6 GB GPU memory) |
-| `.\start.bat -Capture loopback` | Call audio only (no microphone) |
-| `.\start.bat -Device "FxSound"` | Force a call-audio device by name |
-| `.\start.bat -LocalOnly` | No public link; this PC only |
+| `.\start.bat -Viewers "Vidya,Rahul"` | private link per name at start |
+| `.\start.bat -Profile balanced` | cpu, lite, balanced, accurate, pro, max |
+| `.\start.bat -Commercial` | company use: Apache-licensed translator (see Licences) |
+| `.\start.bat -Capture loopback` | call audio only, no microphone |
+| `.\start.bat -Device "FxSound"` | force a call-audio device by name |
+| `.\start.bat -Lan` | no internet link; reachable on the same Wi-Fi |
+| `.\start.bat -LocalOnly` | this PC only |
 
-## Who can see the captions
+## Who can see captions
 
-- Only the Admin (this PC) and people you add. Each viewer link works on **one device and one tab**:
-  the first browser to open it owns it; other devices are refused, and a second tab is refused while the first is open.
-- **New link** or **Remove** in the Members list cuts access at once, even for someone already watching.
-- Viewer links go through a free Cloudflare tunnel, so the PC does not need open ports. Every start makes new links.
+- Only the Admin (this PC) and people you add. A viewer link works on **one device and one tab**; other devices and
+  second tabs are refused. **New link** or **Remove** cuts access at once, even for someone already watching.
+- Links go through a free Cloudflare tunnel, so no router setup. Every start creates new links; old ones die.
 
 ## Privacy
 
-- Audio is processed on this PC and never uploaded. Nothing is recorded or saved; logs hold timings and events only.
-- Captions travel to viewers over the tunnel. Models are downloaded once from public hosts and cached in `models/`.
+Audio is processed on this PC and never uploaded. Nothing is saved: logs hold timings and events only, never speech or text.
+
+## Licences (read before company use)
+
+- Whisper, faster-whisper, Silero VAD: MIT. cloudflared: Apache-2.0. Opus-MT id-en: Apache-2.0.
+- **NLLB-200 (the default translator) is CC-BY-NC 4.0, non-commercial, and its model card says it is a research model.**
+  For company use start with `-Commercial`, which uses Opus-MT instead. Its published Indonesian→English score on the
+  Tatoeba set is chrF 0.647; we have not yet compared it with NLLB on our own clips.
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| Admin page "refused to connect" | The service window closed or crashed. Run `.\start.bat` again and read the service window |
-| No captions | In Admin → Audio sources pick the loopback device Teams uses, Apply, and play audio |
-| "No loopback device" | Enable a playback device in Windows Sound settings, then Refresh list |
-| Out of GPU memory | Use `.\start.bat -Model light` |
-| Duplicate lines from your own voice | Use headphones, or Mute mic |
+| Admin page shows "Loading models" for minutes | First run downloads about 2 to 5 GB; the page shows MB downloaded. Later starts are fast |
+| Public link missing or not opening | The launcher tries two tunnel protocols. If your network blocks both, use `-Lan` (same Wi-Fi) or `-LocalOnly` |
+| Service window closed | Run `.\start.bat` again and read the service window; paste its text if it repeats |
+| No captions | **Audio** tab: pick the loopback device Teams uses, Apply, play audio |
+| "CUDA libraries missing" note | `pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"` in the same Python |
+| Package install fails | Use Python 3.11 or 3.12 (3.14 often lacks packages) |
+| Own voice repeated | Use headphones, or **Mute mic** |
 | Slang translated too literally | Known limit of the translation model |
 
-## Update or publish changes (for the maintainer)
+## Maintainer
 
-`push.bat "message"` saves and pushes everything to GitHub. `publish.bat` was the one-time repo setup.
-
-## Browser-only version (no install)
-
-`index.html` is a lighter web page: https://jayniliiits.github.io/live-bahasa-translate/ . It runs the models in the
-browser, so it is slower and less reliable than the desktop version. It has an optional Azure Speech engine (free tier
-limited to 5 hours a month, audio goes to Microsoft). Use the desktop version for real calls.
-
-## More detail
-
-See `docs/DETAILS.md` for the pipeline, models, benchmarks and design notes.
-
-## Licence note
-
-The translation model (NLLB-200) is understood to be non-commercial. Check the model licences before any commercial use.
+`push.bat "message"` commits and pushes to GitHub. `publish.bat` was the one-time repo setup.
+`index.html` is an older browser-only version (https://jayniliiits.github.io/live-bahasa-translate/): slower and less
+reliable than the desktop app; use the desktop app for real calls. More detail in `docs/DETAILS.md`.

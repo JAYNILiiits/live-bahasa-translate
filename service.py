@@ -44,6 +44,8 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import engine as EN
+import profiles as P
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -207,68 +209,9 @@ class State:
 
 
 # ------------------------------------------------------------------- web page ---
-PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Live captions</title>
-<style>body{margin:0;background:#101418;color:#f2f2f2;font:26px/1.35 system-ui,Segoe UI,sans-serif;
-padding:20px}.l{margin:0 0 16px}.s{color:#8a96a3;font-size:17px}.e{font-weight:600}.n{color:#6f7b87;
-font-size:15px}#bar{position:sticky;top:0;background:#101418;padding-bottom:8px;font-size:16px}
-button{font:inherit;padding:4px 14px;margin-left:10px;cursor:pointer}.off{color:#e8a33d}
-#p{color:#9aa7b4;font-style:italic;min-height:1.4em}
-#dev{display:none;margin-top:28px;border-top:1px solid #2a343f;padding-top:14px;font-size:16px}#dev select{font:inherit;max-width:100%;padding:4px}#dev .r{margin:8px 0}
-#adm{display:none;margin-top:28px;border-top:1px solid #2a343f;padding-top:14px;font-size:16px}
-#adm input{font:inherit;padding:4px 8px}#adm .m{margin:10px 0;word-break:break-all}#adm button{font-size:14px;margin-left:6px}</style>
-<div id=bar><span id=st>connecting</span><button id=tg style=display:none></button><button id=mm style=display:none></button></div>
-<div id=c></div><div id=p></div><div id=dev></div><div id=adm></div>
-<script>const q=location.search,c=document.getElementById('c'),st=document.getElementById('st'),
-tg=document.getElementById('tg'),mm=document.getElementById('mm'),muted=false,pp=document.getElementById('p');let on=true,admin=false,got=false,seq=-1,es=null;
-function show(){st.textContent=on?'Translation ON':'Translation OFF';st.className=on?'':'off';
-tg.textContent=on?'Turn off':'Turn on';tg.style.display=admin?'':'none';mm.textContent=muted?'Unmute mic':'Mute mic';mm.style.display=admin?'':'none';if(!on)pp.textContent=''}
-function handle(d){if(d.kind=='status'){on=d.enabled;show();return}
-if(d.kind=='revoked'){st.textContent='Access removed';if(es)es.close();seq=-2;return}
-if(d.kind=='partial'){pp.textContent=on?(d.en||d.src||''):'';return}
-if(d.kind!='final')return;pp.textContent='';const n=document.createElement('div');n.className='l';
-n.innerHTML='<div class=n></div><div class=s></div><div class=e></div>';
-n.children[0].textContent=d.name||'';n.children[1].textContent=d.src;n.children[2].textContent=d.en;
-c.appendChild(n);while(c.children.length>5)c.removeChild(c.firstChild)}
-const tab=Math.random().toString(36).slice(2),Q=q+(q?'&':'?')+'tab='+tab;let pub='';
-fetch('/api/me'+Q).then(r=>r.ok?r.json():r.json().then(j=>Promise.reject(j))).then(m=>{admin=m.role=='admin';on=m.enabled;muted=!!m.mic_muted;pub=m.public||'';show();if(admin){initAdm();initDev()}})
-.catch(j=>{st.textContent=(j&&j.message)||'Not authorised';seq=-2;if(es)es.close()});
-function initDev(){const a=document.getElementById('dev');a.style.display='block';loadDev()}
-function loadDev(){fetch('/api/devices'+Q).then(r=>r.json()).then(d=>{const a=document.getElementById('dev');a.innerHTML='<b>Audio sources</b> (what gets translated)';
-const mk=(label,id,opts,cur)=>{const r=document.createElement('div');r.className='r';r.textContent=label+' ';const s=document.createElement('select');s.id=id;
-opts.forEach(o=>{const e=document.createElement('option');e.value=o[0];e.textContent=o[1];if(String(o[0])==String(cur))e.selected=true;s.appendChild(e)});r.appendChild(s);a.appendChild(r)};
-const lb=d.devices.filter(x=>x.kind=='loopback').map(x=>[x.index,'['+x.index+'] '+x.name]),mc=d.devices.filter(x=>x.kind=='mic').map(x=>[x.index,'['+x.index+'] '+x.name]);
-mk('Call audio (what the PC plays):','dc',[['auto','Auto (default speakers)'],['off','Off']].concat(lb),d.sel.call);
-mk('My microphone:','dm',[['off','Off'],['auto','Default microphone']].concat(mc),d.sel.mic);
-const st=document.createElement('div');st.className='r n';st.textContent='Now: call = '+d.status.call.text+' | mic = '+d.status.mic.text;a.appendChild(st);
-bt(a,'Apply',()=>{fetch('/api/capture'+Q,{method:'POST',body:JSON.stringify({call:document.getElementById('dc').value,mic:document.getElementById('dm').value})}).then(()=>setTimeout(loadDev,1500))});
-bt(a,'Refresh list',loadDev)}).catch(()=>{})}
-function api(a,b){return fetch('/api/members/'+a+Q,{method:'POST',body:JSON.stringify(b||{})}).then(r=>r.json())}
-function bt(p,t,f){const b=document.createElement('button');b.textContent=t;b.onclick=f;p.appendChild(b)}
-function initAdm(){const a=document.getElementById('adm');a.style.display='block';
-a.innerHTML='<b>Members</b> (each gets a private link: one device, one tab) <input id=nm placeholder="Name"> <button id=ad>Add</button><div id=ml></div>';
-document.getElementById('ad').onclick=()=>{const n=document.getElementById('nm').value.trim();if(!n)return;
-api('add',{name:n}).then(()=>{document.getElementById('nm').value='';refresh()})};refresh();setInterval(refresh,3000)}
-function refresh(){fetch('/api/members'+Q).then(r=>r.json()).then(d=>{pub=d.public||pub;const ml=document.getElementById('ml');ml.innerHTML='';
-if(!d.members.length)ml.textContent='No members yet.';
-d.members.forEach(m=>{const x=document.createElement('div');x.className='m';const h=document.createElement('b');h.textContent=m.name;x.appendChild(h);
-const s=document.createElement('span');s.className='n';s.textContent='  ['+m.status+'] ';x.appendChild(s);
-if(m.token){const link=(pub||location.origin)+'/?token='+m.token;bt(x,'Copy link',()=>navigator.clipboard.writeText(link))}
-bt(x,'New link',()=>api('regen',{id:m.id}).then(refresh));
-bt(x,'Remove',()=>{if(confirm('Remove '+m.name+'?'))api('remove',{id:m.id}).then(refresh)});ml.appendChild(x)})})}
-mm.onclick=()=>fetch('/api/mic'+Q,{method:'POST',body:JSON.stringify({muted:!muted})}).then(r=>r.json()).then(j=>{muted=j.mic_muted;show()});
-tg.onclick=()=>fetch('/api/control'+Q,{method:'POST',body:JSON.stringify({enabled:!on})});
-let pv=-1;function poll(){if(seq==-2)return;fetch('/poll'+Q+'&since='+seq+'&pv='+pv+'&wait=1').then(r=>{
-if(r.status==401){st.textContent='Access removed or not authorised';seq=-2;return Promise.reject()}
-if(r.status==403||r.status==409){return r.json().then(j=>{st.textContent=j.message;seq=-2;return Promise.reject()})}return r.json()})
-.then(d=>{on=d.enabled;show();if(seq>=0)d.events.forEach(handle);seq=d.seq;pv=d.pseq;
-if(d.partial&&on)pp.textContent=d.partial.en||d.partial.src||'';else if(!d.partial)pp.textContent='';
-poll()}).catch(()=>{if(seq!=-2)setTimeout(poll,1500)})}
-function startPoll(){if(es)es.close();poll()}
-es=new EventSource('/events'+Q);
-es.onmessage=m=>{got=true;handle(JSON.parse(m.data))};
-es.onerror=()=>{if(!got)startPoll()};
-setTimeout(()=>{if(!got)startPoll()},2500);</script>"""
+def _page():
+    """The web UI lives in ui.html next to this file (read on every request, so edits show on refresh)."""
+    return (Path(__file__).resolve().parent / "ui.html").read_bytes()
 
 
 class Hub:
@@ -302,7 +245,7 @@ def sse(msg):
     return ("data: " + json.dumps(msg, ensure_ascii=False) + "\n\n").encode()
 
 
-def make_handler(access, state, hub, audit, mgr=None):
+def make_handler(access, state, hub, audit, mgr=None, engines=None):
     class H(BaseHTTPRequestHandler):
         _cookie = None
         _tab = ""
@@ -354,7 +297,10 @@ def make_handler(access, state, hub, audit, mgr=None):
         def do_GET(self):
             path = urlparse(self.path).path
             if path in ("/", "/index.html"):
-                return self._send(200, PAGE.encode(), "text/html; charset=utf-8")
+                return self._send(200, _page(), "text/html; charset=utf-8")
+            if path in ("/api/health", "/api/status"):  # no secrets here: only whether the models are ready
+                body = engines.public() if engines else {"ready": True, "stage": "Ready"}
+                return self._send(200, {"ok": True, **body})
             user, tok = self._auth()
             if not user:
                 audit("anonymous", "denied", path=path)
@@ -369,6 +315,10 @@ def make_handler(access, state, hub, audit, mgr=None):
                 except Exception as e:
                     return self._send(500, {"error": str(e)})
                 return self._send(200, {"devices": devs, "sel": mgr.sel, "status": mgr.st, "mic_muted": state.mic_muted})
+            if path == "/api/engine":
+                if user["role"] != "admin" or engines is None:
+                    return self._send(403, {"error": "admin only"})
+                return self._send(200, engines.admin())
             if path == "/api/members":
                 if user["role"] != "admin":
                     return self._send(403, {"error": "admin only"})
@@ -376,7 +326,8 @@ def make_handler(access, state, hub, audit, mgr=None):
             if path == "/api/me":
                 return self._send(200, {"name": user["name"], "role": user["role"], "enabled": state.enabled,
                                         "public": _public_url() if user["role"] == "admin" else "",
-                                        "mic_muted": state.mic_muted})
+                                        "mic_muted": state.mic_muted,
+                                        "engine": engines.public() if engines else {"ready": True}})
             if path == "/poll":
                 qs = parse_qs(urlparse(self.path).query)
                 try:
@@ -437,7 +388,7 @@ def make_handler(access, state, hub, audit, mgr=None):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if path != "/api/control" and path not in ("/api/capture", "/api/mic") and not path.startswith("/api/members/"):
+            if path != "/api/control" and path not in ("/api/capture", "/api/mic", "/api/engine") and not path.startswith("/api/members/"):
                 return self._send(404, {"error": "not found"})
             user, _ = self._auth()
             if not user:
@@ -452,6 +403,15 @@ def make_handler(access, state, hub, audit, mgr=None):
                 audit(user["name"], "mic_muted" if state.mic_muted else "mic_unmuted")
                 print(f"Microphone {'MUTED' if state.mic_muted else 'LIVE'} (by {user['name']})")
                 return self._send(200, {"mic_muted": state.mic_muted})
+            if path == "/api/engine":
+                if engines is None:
+                    return self._send(400, {"error": "not available"})
+                pid = str(body.get("profile", ""))
+                if pid not in P.BY_ID and engines.a.engine != "stub":
+                    return self._send(400, {"error": "unknown profile"})
+                ok = engines.request(pid)
+                audit(user["name"], "profile_change", profile=pid, accepted=ok)
+                return self._send(200 if ok else 409, {"started": ok, **({} if ok else {"error": "already loading a profile"})})
             if path == "/api/capture":
                 if mgr is None:
                     return self._send(400, {"error": "capture is not managed in this mode"})
@@ -679,8 +639,10 @@ def main():
     ap.add_argument("--hw", choices=["cuda", "cpu"], default=None)
     ap.add_argument("--asr-model", default=None)
     ap.add_argument("--compute-type", default=None)
-    ap.add_argument("--beam", type=int, default=3, help="beam size for final captions (1 = fastest)")
-    ap.add_argument("--mt", choices=["nllb", "ollama", "none"], default="nllb")
+    ap.add_argument("--beam", type=int, default=None, help="beam size for final captions (default: from the profile)")
+    ap.add_argument("--profile", default="auto", help="auto | cpu | lite | balanced | accurate | pro | max  (see: python profiles.py)")
+    ap.add_argument("--mt", choices=["nllb", "opus", "ollama", "none"], default="nllb",
+                    help="nllb = best quality, NON-commercial licence; opus = Apache-2.0, safe for company use")
     ap.add_argument("--llm", default="qwen2.5:7b")
     ap.add_argument("--ollama-url", default="http://localhost:11434")
     ap.add_argument("--terms", default=None)
@@ -726,18 +688,20 @@ def main():
         print(f"No --ingest-key given; generated one for this run: {a.ingest_key}")
     if a.vad == "auto" and a.engine == "stub":
         a.vad = "energy"
-    a.silence_ms = a.silence_ms or (300 if a.preset == "light" else 450)
+    a.silence_ms = a.silence_ms or 350
+    if a.preset == "light" and a.profile == "auto":
+        a.profile = "balanced"
 
     audit = Audit(a.audit)
     hub = Hub()
     state = State(hub, audit)
     access = Access(a.access_file)
-    asr, mt, _ = L.load_engines(a)
-
     out_q = queue.Queue()
-    worker = L.Worker(asr, mt, out_q)
+    worker = L.Worker(None, None, out_q)  # models arrive from the engine manager; the web page is up before that
+    worker.loading = True
     worker.partial_mt = not a.no_partials
     worker.start()
+    engines = EN.EngineMgr(a, worker, audit, load_stub=L.load_engines)
     cart = None
     if a.cart_url:
         cart = L.CartThread(a.cart_url, a.cart_max_chars, False, lambda ev: None)
@@ -761,6 +725,7 @@ def main():
                 continue
             pub = {k: v for k, v in ev.items() if k != "t_end"}
             hub.publish(pub)
+            engines.record_latency(ev["lat_ready_s"])
             if cart:
                 cart.q.put(ev)
             logf.write(json.dumps({k: v for k, v in pub.items() if k not in ("src", "en")},
@@ -771,20 +736,38 @@ def main():
     threading.Thread(target=sink, daemon=True).start()
 
     mgr = None if a.file else CaptureMgr(a, worker, state, audit)
-    srv = ThreadingHTTPServer((a.host, a.web_port), make_handler(access, state, hub, audit, mgr))
+    ThreadingHTTPServer.allow_reuse_address = True
+    try:
+        srv = ThreadingHTTPServer((a.host, a.web_port), make_handler(access, state, hub, audit, mgr, engines))
+    except OSError as e:
+        print(f"ERROR: cannot open port {a.web_port}: {e}\nClose the other program using it, or pass --web-port.")
+        sys.exit(3)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     access._load()
     n_users = len(access._users)
-    print(f"Viewer page: http://{a.host}:{a.web_port}/?token=...   ({n_users} access entries in {a.access_file})")
-    if a.file:
-        threading.Thread(target=run_local_capture, args=(a, worker, state, audit), daemon=True).start()
-    elif a.capture != "none":
-        time.sleep(a.capture_delay)
-        mgr.apply("auto" if a.capture in ("loopback", "both") else "off",
-                  "auto" if a.capture in ("mic", "both") else "off")
+    print(f"Web page is up on http://{a.host}:{a.web_port}  ({n_users} access entries). Loading models now...")
+
+    def boot():
+        engines.boot()
+        if not engines.ready:
+            print("ERROR: no model profile could be loaded; see messages above.")
+            return
+        if a.file:
+            threading.Thread(target=run_local_capture, args=(a, worker, state, audit), daemon=True).start()
+        elif a.capture != "none":
+            time.sleep(a.capture_delay)
+            mgr.apply("auto" if a.capture in ("loopback", "both") else "off",
+                      "auto" if a.capture in ("mic", "both") else "off")
+
+    threading.Thread(target=boot, daemon=True).start()
     try:
-        asyncio.run(run_ingest(a, worker, state, audit))
+        try:
+            asyncio.run(run_ingest(a, worker, state, audit))
+        except OSError as e:  # the bot-ingest port is optional; the captions page keeps working without it
+            print(f"(bot ingest port {a.ingest_port} not available: {e}; continuing without it)")
+            while True:
+                time.sleep(3600)
     except KeyboardInterrupt:
         print("\nStopping.")
 

@@ -19,10 +19,5 @@ New-Item -ItemType Directory -Force -Path $dir | Out-Null
 Copy-Item (Join-Path $tmp "live-bahasa-translate-main\*") $dir -Recurse -Force
 Set-Location $dir
 Write-Host "Starting (first run installs packages and downloads models, then it is fast)..."
-$model = "light"
-try {
-    $mb = [int](& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
-    if ($mb -ge 6000) { $model = "turbo" }
-    Write-Host "GPU memory: $mb MB -> model: $model"
-} catch { Write-Host "No NVIDIA GPU detected: using the light model (CPU is slower)." }
-& .\start.bat -Model $model @args
+Write-Host "Company use? Run it again with:  -Commercial"
+& .\start.bat @args

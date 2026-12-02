@@ -70,3 +70,11 @@ Tuning: --silence-ms (pause wait), --max-seg-s (longest piece, default 4), --no-
 Prints each model's Bahasa text, English, seconds per clip, and WER/chrF if samples/refs.csv holds
 the true text. Non-built-in Hugging Face Whisper models are converted once. Then run the winner with
   start.bat -AsrModel <name>   (and -Beam 1 for speed, -Beam 3 or 5 for accuracy)
+
+
+## Model profiles (v2)
+`profiles.py` holds one table: GPU size -> speech model, precision, beam, translation model. `engine.py` loads a profile
+in the background (the web page is up first and shows progress), measures GPU memory after loading, falls back to a
+lighter profile on out-of-memory, and swaps profiles live from the Admin page. `--preset light` is now `--profile balanced`;
+`-Model turbo` is `-Profile accurate`. `--mt opus` (or `-Commercial`) swaps NLLB (CC-BY-NC) for Opus-MT (Apache-2.0).
+Not yet measured on real hardware: Pro and Max profiles, NLLB-1.3B, Opus-MT quality on our clips, real Teams calls.

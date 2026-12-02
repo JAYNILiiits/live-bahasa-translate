@@ -260,6 +260,42 @@ class NllbCt2:
         return collapse_loops(" ".join(o for o in outs if o))
 
 
+OPUS_HF = "Helsinki-NLP/opus-mt-id-en"          # Apache-2.0: fine for commercial use (NLLB is non-commercial)
+OPUS_CT2_DIR = HERE / "models" / "opus-mt-id-en-ct2"
+
+
+class OpusCt2:
+    """Opus-MT Indonesian->English on CTranslate2. Commercially licensed (Apache-2.0), small and fast."""
+
+    def __init__(self, device, compute_type, beam=4, ct_dir=OPUS_CT2_DIR, hf=OPUS_HF):
+        setup_cuda_dlls()
+        import ctranslate2
+        import transformers
+        ct_dir = Path(ct_dir)
+        if not (ct_dir / "model.bin").exists():
+            print(f"First run: converting {hf} to CTranslate2 (one time, small download)...")
+            from ctranslate2.converters import TransformersConverter
+            ct_dir.parent.mkdir(parents=True, exist_ok=True)
+            TransformersConverter(hf).convert(str(ct_dir), quantization="float16", force=True)
+        self.tr = ctranslate2.Translator(str(ct_dir), device=device, compute_type=compute_type)
+        self.tok = transformers.AutoTokenizer.from_pretrained(hf)
+        self.beam = beam
+
+    def __call__(self, text):
+        if not text:
+            return ""
+        sents = [x for x in re.split(r"(?<=[.!?])\s+", text.strip()) if x]
+        if not sents:
+            return ""
+        srcs = [self.tok.convert_ids_to_tokens(self.tok.encode(x)) for x in sents]
+        longest = max(len(x) for x in srcs)
+        res = self.tr.translate_batch(srcs, beam_size=self.beam, repetition_penalty=1.15, no_repeat_ngram_size=3,
+                                      max_decoding_length=min(256, max(12, int(longest * 2.0) + 8)))
+        outs = [self.tok.decode(self.tok.convert_tokens_to_ids(r.hypotheses[0]), skip_special_tokens=True).strip()
+                for r in res]
+        return collapse_loops(" ".join(o for o in outs if o))
+
+
 class OllamaMT:
     """Local LLM translator through Ollama. Slower than NLLB, usually more fluent."""
 

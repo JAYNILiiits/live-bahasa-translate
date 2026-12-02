@@ -108,6 +108,32 @@ def file_frames(path, pace=True, tail_s=1.5):
         yield a[i:i + FRAME], time.monotonic()
 
 
+_PA = None
+_PA_LOCK = threading.RLock()
+
+
+def shared_pa():
+    """ONE PortAudio instance for the whole process. Two threads each creating, enumerating and
+    terminating their own instance crashes PortAudio on Windows (the process dies with no message)."""
+    global _PA
+    import pyaudiowpatch as pyaudio
+    with _PA_LOCK:
+        if _PA is None:
+            _PA = pyaudio.PyAudio()
+        return _PA
+
+
+def _loopbacks(pa):
+    """Every loopback endpoint, found by scanning all devices (the library's generator can come back
+    empty when the default output is a virtual device such as FxSound)."""
+    out = []
+    for i in range(pa.get_device_count()):
+        d = pa.get_device_info_by_index(i)
+        if d.get("isLoopbackDevice") and d["maxInputChannels"] > 0:
+            out.append(d)
+    return out
+
+
 def pick_device(pa, source, name_substr=None, index=None):
     import pyaudiowpatch as pyaudio
     if index is not None:
@@ -122,7 +148,7 @@ def pick_device(pa, source, name_substr=None, index=None):
             sys.exit(f"No microphone matching '{name_substr}'. Use --list.")
         return pa.get_default_input_device_info()
     if name_substr:
-        for lb in pa.get_loopback_device_info_generator():
+        for lb in _loopbacks(pa):
             if name_substr.lower() in lb["name"].lower():
                 return lb
         sys.exit(f"No loopback device matching '{name_substr}'. Use --list.")
@@ -130,30 +156,36 @@ def pick_device(pa, source, name_substr=None, index=None):
     spk = pa.get_device_info_by_index(wasapi["defaultOutputDevice"])
     if spk.get("isLoopbackDevice"):
         return spk
-    for lb in pa.get_loopback_device_info_generator():
-        if spk["name"] in lb["name"]:
+    loops = list(_loopbacks(pa))
+    for lb in loops:
+        base = lb["name"].replace(" [Loopback]", "")
+        if spk["name"] in lb["name"] or base in spk["name"] or spk["name"].lower() in base.lower():
             return lb
-    sys.exit("No loopback device for the default speakers. Use --list and --device.")
+    if loops:  # default speakers have no matching loopback: use the first available one and say so
+        print(f"Default speakers '{spk['name']}' have no loopback of their own; capturing '{loops[0]['name']}' instead. "
+              f"Others: {[l['name'] for l in loops[1:]]}. Pick one with --device NAME.")
+        return loops[0]
+    sys.exit("No loopback device found (is any playback device enabled?). Use --list and --device.")
 
 
 def list_devices():
-    import pyaudiowpatch as pyaudio
-    pa = pyaudio.PyAudio()
-    for i in range(pa.get_device_count()):
-        d = pa.get_device_info_by_index(i)
-        if d["maxInputChannels"] > 0:
-            kind = "LOOPBACK" if d.get("isLoopbackDevice") else "input   "
-            print(f"[{i:>2}] {kind} {d['name']} ({d['maxInputChannels']} ch, {int(d['defaultSampleRate'])} Hz)")
-    pa.terminate()
+    pa = shared_pa()
+    with _PA_LOCK:
+        for i in range(pa.get_device_count()):
+            d = pa.get_device_info_by_index(i)
+            if d["maxInputChannels"] > 0:
+                kind = "LOOPBACK" if d.get("isLoopbackDevice") else "input   "
+                print(f"[{i:>2}] {kind} {d['name']} ({d['maxInputChannels']} ch, {int(d['defaultSampleRate'])} Hz)")
 
 
-def live_frames(source, device, index, stop):
+def live_frames(source, device, index, stop, info_cb=None):
     """Yield (frame, wall_time). Windows loopback sends nothing while the system is silent,
     so when the device goes quiet we generate silence in real time; otherwise the VAD would
     never see the end of an utterance."""
     import pyaudiowpatch as pyaudio
-    pa = pyaudio.PyAudio()
-    info = pick_device(pa, source, device, index)
+    pa = shared_pa()
+    with _PA_LOCK:
+        info = pick_device(pa, source, device, index)
     ch, rate = int(info["maxInputChannels"]), int(info["defaultSampleRate"])
     q = queue.Queue()
 
@@ -161,10 +193,13 @@ def live_frames(source, device, index, stop):
         q.put(np.frombuffer(data, dtype=np.int16))
         return (None, pyaudio.paContinue)
 
-    stream = pa.open(format=pyaudio.paInt16, channels=ch, rate=rate, input=True,
-                     input_device_index=info["index"], frames_per_buffer=int(rate * 0.03),
-                     stream_callback=cb)
+    with _PA_LOCK:
+        stream = pa.open(format=pyaudio.paInt16, channels=ch, rate=rate, input=True,
+                         input_device_index=info["index"], frames_per_buffer=int(rate * 0.03),
+                         stream_callback=cb)
     print(f"Capturing [{info['index']}] {info['name']} ({ch} ch, {rate} Hz)")
+    if info_cb:
+        info_cb(info)
     rs, pend, idle = Resampler(rate), np.zeros(0, np.float32), False
     try:
         while not stop.is_set():
@@ -180,9 +215,9 @@ def live_frames(source, device, index, stop):
                 yield pend[:FRAME].copy(), time.monotonic()
                 pend = pend[FRAME:]
     finally:
-        stream.stop_stream()
-        stream.close()
-        pa.terminate()
+        with _PA_LOCK:
+            stream.stop_stream()
+            stream.close()
 
 
 # ------------------------------------------------------------------------ VAD ---

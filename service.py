@@ -196,6 +196,7 @@ class Audit:
 class State:
     def __init__(self, hub, audit):
         self.enabled, self.hub, self.audit = True, hub, audit
+        self.mic_muted = False
 
     def set(self, enabled, who):
         if enabled != self.enabled:
@@ -213,14 +214,15 @@ padding:20px}.l{margin:0 0 16px}.s{color:#8a96a3;font-size:17px}.e{font-weight:6
 font-size:15px}#bar{position:sticky;top:0;background:#101418;padding-bottom:8px;font-size:16px}
 button{font:inherit;padding:4px 14px;margin-left:10px;cursor:pointer}.off{color:#e8a33d}
 #p{color:#9aa7b4;font-style:italic;min-height:1.4em}
+#dev{display:none;margin-top:28px;border-top:1px solid #2a343f;padding-top:14px;font-size:16px}#dev select{font:inherit;max-width:100%;padding:4px}#dev .r{margin:8px 0}
 #adm{display:none;margin-top:28px;border-top:1px solid #2a343f;padding-top:14px;font-size:16px}
 #adm input{font:inherit;padding:4px 8px}#adm .m{margin:10px 0;word-break:break-all}#adm button{font-size:14px;margin-left:6px}</style>
-<div id=bar><span id=st>connecting</span><button id=tg style=display:none></button></div>
-<div id=c></div><div id=p></div><div id=adm></div>
+<div id=bar><span id=st>connecting</span><button id=tg style=display:none></button><button id=mm style=display:none></button></div>
+<div id=c></div><div id=p></div><div id=dev></div><div id=adm></div>
 <script>const q=location.search,c=document.getElementById('c'),st=document.getElementById('st'),
-tg=document.getElementById('tg'),pp=document.getElementById('p');let on=true,admin=false,got=false,seq=-1,es=null;
+tg=document.getElementById('tg'),mm=document.getElementById('mm'),muted=false,pp=document.getElementById('p');let on=true,admin=false,got=false,seq=-1,es=null;
 function show(){st.textContent=on?'Translation ON':'Translation OFF';st.className=on?'':'off';
-tg.textContent=on?'Turn off':'Turn on';tg.style.display=admin?'':'none';if(!on)pp.textContent=''}
+tg.textContent=on?'Turn off':'Turn on';tg.style.display=admin?'':'none';mm.textContent=muted?'Unmute mic':'Mute mic';mm.style.display=admin?'':'none';if(!on)pp.textContent=''}
 function handle(d){if(d.kind=='status'){on=d.enabled;show();return}
 if(d.kind=='revoked'){st.textContent='Access removed';if(es)es.close();seq=-2;return}
 if(d.kind=='partial'){pp.textContent=on?(d.en||d.src||''):'';return}
@@ -229,8 +231,18 @@ n.innerHTML='<div class=n></div><div class=s></div><div class=e></div>';
 n.children[0].textContent=d.name||'';n.children[1].textContent=d.src;n.children[2].textContent=d.en;
 c.appendChild(n);while(c.children.length>5)c.removeChild(c.firstChild)}
 const tab=Math.random().toString(36).slice(2),Q=q+(q?'&':'?')+'tab='+tab;let pub='';
-fetch('/api/me'+Q).then(r=>r.ok?r.json():r.json().then(j=>Promise.reject(j))).then(m=>{admin=m.role=='admin';on=m.enabled;pub=m.public||'';show();if(admin)initAdm()})
+fetch('/api/me'+Q).then(r=>r.ok?r.json():r.json().then(j=>Promise.reject(j))).then(m=>{admin=m.role=='admin';on=m.enabled;muted=!!m.mic_muted;pub=m.public||'';show();if(admin){initAdm();initDev()}})
 .catch(j=>{st.textContent=(j&&j.message)||'Not authorised';seq=-2;if(es)es.close()});
+function initDev(){const a=document.getElementById('dev');a.style.display='block';loadDev()}
+function loadDev(){fetch('/api/devices'+Q).then(r=>r.json()).then(d=>{const a=document.getElementById('dev');a.innerHTML='<b>Audio sources</b> (what gets translated)';
+const mk=(label,id,opts,cur)=>{const r=document.createElement('div');r.className='r';r.textContent=label+' ';const s=document.createElement('select');s.id=id;
+opts.forEach(o=>{const e=document.createElement('option');e.value=o[0];e.textContent=o[1];if(String(o[0])==String(cur))e.selected=true;s.appendChild(e)});r.appendChild(s);a.appendChild(r)};
+const lb=d.devices.filter(x=>x.kind=='loopback').map(x=>[x.index,'['+x.index+'] '+x.name]),mc=d.devices.filter(x=>x.kind=='mic').map(x=>[x.index,'['+x.index+'] '+x.name]);
+mk('Call audio (what the PC plays):','dc',[['auto','Auto (default speakers)'],['off','Off']].concat(lb),d.sel.call);
+mk('My microphone:','dm',[['off','Off'],['auto','Default microphone']].concat(mc),d.sel.mic);
+const st=document.createElement('div');st.className='r n';st.textContent='Now: call = '+d.status.call.text+' | mic = '+d.status.mic.text;a.appendChild(st);
+bt(a,'Apply',()=>{fetch('/api/capture'+Q,{method:'POST',body:JSON.stringify({call:document.getElementById('dc').value,mic:document.getElementById('dm').value})}).then(()=>setTimeout(loadDev,1500))});
+bt(a,'Refresh list',loadDev)}).catch(()=>{})}
 function api(a,b){return fetch('/api/members/'+a+Q,{method:'POST',body:JSON.stringify(b||{})}).then(r=>r.json())}
 function bt(p,t,f){const b=document.createElement('button');b.textContent=t;b.onclick=f;p.appendChild(b)}
 function initAdm(){const a=document.getElementById('adm');a.style.display='block';
@@ -244,6 +256,7 @@ const s=document.createElement('span');s.className='n';s.textContent='  ['+m.sta
 if(m.token){const link=(pub||location.origin)+'/?token='+m.token;bt(x,'Copy link',()=>navigator.clipboard.writeText(link))}
 bt(x,'New link',()=>api('regen',{id:m.id}).then(refresh));
 bt(x,'Remove',()=>{if(confirm('Remove '+m.name+'?'))api('remove',{id:m.id}).then(refresh)});ml.appendChild(x)})})}
+mm.onclick=()=>fetch('/api/mic'+Q,{method:'POST',body:JSON.stringify({muted:!muted})}).then(r=>r.json()).then(j=>{muted=j.mic_muted;show()});
 tg.onclick=()=>fetch('/api/control'+Q,{method:'POST',body:JSON.stringify({enabled:!on})});
 let pv=-1;function poll(){if(seq==-2)return;fetch('/poll'+Q+'&since='+seq+'&pv='+pv+'&wait=1').then(r=>{
 if(r.status==401){st.textContent='Access removed or not authorised';seq=-2;return Promise.reject()}
@@ -289,7 +302,7 @@ def sse(msg):
     return ("data: " + json.dumps(msg, ensure_ascii=False) + "\n\n").encode()
 
 
-def make_handler(access, state, hub, audit):
+def make_handler(access, state, hub, audit, mgr=None):
     class H(BaseHTTPRequestHandler):
         _cookie = None
         _tab = ""
@@ -348,13 +361,22 @@ def make_handler(access, state, hub, audit):
                 return self._send(401, {"error": "not authorised"})
             if path in ("/api/me", "/poll", "/events") and not self._lock(user):
                 return
+            if path == "/api/devices":
+                if user["role"] != "admin" or mgr is None:
+                    return self._send(403, {"error": "admin only"})
+                try:
+                    devs = list_capture_devices()
+                except Exception as e:
+                    return self._send(500, {"error": str(e)})
+                return self._send(200, {"devices": devs, "sel": mgr.sel, "status": mgr.st, "mic_muted": state.mic_muted})
             if path == "/api/members":
                 if user["role"] != "admin":
                     return self._send(403, {"error": "admin only"})
                 return self._send(200, {"members": access.members(), "public": _public_url()})
             if path == "/api/me":
                 return self._send(200, {"name": user["name"], "role": user["role"], "enabled": state.enabled,
-                                        "public": _public_url() if user["role"] == "admin" else ""})
+                                        "public": _public_url() if user["role"] == "admin" else "",
+                                        "mic_muted": state.mic_muted})
             if path == "/poll":
                 qs = parse_qs(urlparse(self.path).query)
                 try:
@@ -415,7 +437,7 @@ def make_handler(access, state, hub, audit):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if path != "/api/control" and not path.startswith("/api/members/"):
+            if path != "/api/control" and path not in ("/api/capture", "/api/mic") and not path.startswith("/api/members/"):
                 return self._send(404, {"error": "not found"})
             user, _ = self._auth()
             if not user:
@@ -425,6 +447,23 @@ def make_handler(access, state, hub, audit):
                 audit(user["name"], "denied_control")
                 return self._send(403, {"error": "admin only"})
             body = self._body()
+            if path == "/api/mic":
+                state.mic_muted = bool(body.get("muted", True))
+                audit(user["name"], "mic_muted" if state.mic_muted else "mic_unmuted")
+                print(f"Microphone {'MUTED' if state.mic_muted else 'LIVE'} (by {user['name']})")
+                return self._send(200, {"mic_muted": state.mic_muted})
+            if path == "/api/capture":
+                if mgr is None:
+                    return self._send(400, {"error": "capture is not managed in this mode"})
+                def norm(v):
+                    return v if v in ("off", "auto") else int(v)
+                try:
+                    c, m = norm(body.get("call", "auto")), norm(body.get("mic", "off"))
+                except Exception:
+                    return self._send(400, {"error": "bad device"})
+                mgr.apply(c, m)
+                audit(user["name"], "capture_changed", call=str(c), mic=str(m))
+                return self._send(200, {"sel": mgr.sel})
             if path == "/api/control":
                 if "enabled" not in body:
                     return self._send(400, {"error": 'send {"enabled": true|false}'})
@@ -503,17 +542,26 @@ async def run_ingest(args, worker, state, audit):
         await asyncio.Future()
 
 
-def _capture_one(args, worker, state, audit, source, device, index, name, speaker, gate, is_call):
+def _capture_one(args, worker, state, audit, source, device, index, name, speaker, gate, is_call,
+                 stop=None, status=None):
     """One local audio source -> its own pause detector -> the shared caption pipeline."""
     seg = L.Segmenter(L.make_vad(args.vad), silence_ms=args.silence_ms, max_s=args.max_seg_s)
     meta = {"meeting": "local", "speaker": speaker, "name": name}
     audit("local", "capture_start", source=args.file or source)
+    stop = stop or threading.Event()
+    say = status or (lambda *a: None)
+    say(source, False, "starting...")
     try:
         frames = L.file_frames(args.file) if args.file else \
-            L.live_frames(source, device, index, threading.Event())
+            L.live_frames(source, device, index, stop,
+                          lambda i: say(source, True, f"capturing [{i['index']}] {i['name']}"))
         last_partial = 0.0
         for frame, t in frames:
             if not state.enabled:  # OFF: drop audio at once, keep nothing
+                seg._reset()
+                seg.pre.clear()
+                continue
+            if not is_call and state.mic_muted:  # mic muted from the admin page: drop it at once
                 seg._reset()
                 seg.pre.clear()
                 continue
@@ -535,9 +583,70 @@ def _capture_one(args, worker, state, audit, source, device, index, name, speake
         for s in seg.flush():
             s.meta = dict(meta)
             worker.finals.put(s)
+        if not stop.is_set():
+            say(source, False, "stopped")
     except SystemExit as e:  # device not found: say so, keep the other source running
+        say(source, False, str(e))
         print(f"\n[{name}] could not start: {e}")
+        print("Devices you can capture (use --device NAME or --index N):")
+        try:
+            L.list_devices()
+        except Exception:
+            pass
     audit("local", "capture_end", source=source)
+
+
+def list_capture_devices():
+    pa = L.shared_pa()
+    out = []
+    with L._PA_LOCK:
+        for i in range(pa.get_device_count()):
+            d = pa.get_device_info_by_index(i)
+            if d["maxInputChannels"] > 0:
+                out.append({"index": i, "name": d["name"], "rate": int(d["defaultSampleRate"]),
+                            "kind": "loopback" if d.get("isLoopbackDevice") else "mic"})
+    return out
+
+
+class CaptureMgr:
+    """Starts, stops and switches the local audio sources while the service runs."""
+
+    def __init__(self, args, worker, state, audit):
+        self.args, self.worker, self.state, self.audit = args, worker, state, audit
+        self.stops, self.lock = [], threading.Lock()
+        self.sel = {"call": "off", "mic": "off"}
+        self.st = {"call": {"ok": False, "text": "not started"}, "mic": {"ok": False, "text": "off"}}
+
+    def _say(self, key):
+        def f(source, ok, text):
+            self.st[key] = {"ok": ok, "text": text}
+        return f
+
+    def apply(self, call, mic):
+        """call / mic: 'off', 'auto' (system default) or a device index."""
+        a = self.args
+        with self.lock:
+            for e in self.stops:
+                e.set()
+            if self.stops:
+                time.sleep(0.5)  # let the old streams close
+            self.stops = []
+            self.sel = {"call": call, "mic": mic}
+            gate = {"until": 0.0}
+            for key, val in (("mic", mic), ("call", call)):
+                if val == "off":
+                    self.st[key] = {"ok": False, "text": "off"}
+                    continue
+                ev = threading.Event()
+                self.stops.append(ev)
+                idx = None if val == "auto" else int(val)
+                is_call = key == "call"
+                threading.Thread(daemon=True, target=_capture_one, args=(
+                    a, self.worker, self.state, self.audit, "loopback" if is_call else "mic",
+                    a.device if (val == "auto" and is_call) else (a.mic_device if val == "auto" else None),
+                    idx if idx is not None else (a.index if is_call else None),
+                    a.capture_name if is_call else a.mic_name, "local" if is_call else "mic", gate, is_call),
+                    kwargs={"stop": ev, "status": self._say(key)}).start()
 
 
 def run_local_capture(args, worker, state, audit):
@@ -556,6 +665,8 @@ def run_local_capture(args, worker, state, audit):
 
 
 def main():
+    import faulthandler
+    faulthandler.enable()  # a native crash now prints where it happened instead of vanishing
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--make-token", metavar="NAME", help="create an access token and exit")
     ap.add_argument("--role", choices=["viewer", "admin"], default="viewer")
@@ -659,14 +770,19 @@ def main():
 
     threading.Thread(target=sink, daemon=True).start()
 
-    srv = ThreadingHTTPServer((a.host, a.web_port), make_handler(access, state, hub, audit))
+    mgr = None if a.file else CaptureMgr(a, worker, state, audit)
+    srv = ThreadingHTTPServer((a.host, a.web_port), make_handler(access, state, hub, audit, mgr))
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     access._load()
     n_users = len(access._users)
     print(f"Viewer page: http://{a.host}:{a.web_port}/?token=...   ({n_users} access entries in {a.access_file})")
-    if a.capture != "none" or a.file:
+    if a.file:
         threading.Thread(target=run_local_capture, args=(a, worker, state, audit), daemon=True).start()
+    elif a.capture != "none":
+        time.sleep(a.capture_delay)
+        mgr.apply("auto" if a.capture in ("loopback", "both") else "off",
+                  "auto" if a.capture in ("mic", "both") else "off")
     try:
         asyncio.run(run_ingest(a, worker, state, audit))
     except KeyboardInterrupt:

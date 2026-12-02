@@ -4,6 +4,7 @@
    start.bat -Viewers "Vidya,Rahul"   (one link each)
    start.bat -Model turbo             (bigger, slower ASR model)
    start.bat -AsrModel kesavamas/whisper-small-id   (Indonesian fine-tuned Whisper; converted on first run)
+   start.bat -Device "Speakers"       (capture the loopback whose name contains this; see: python live_translate.py --list)
    start.bat -Beam 1                  (fastest; default 3 is more accurate)
    start.bat -Capture loopback        (call audio only; default 'both' = call audio + your microphone)
    start.bat -CartUrl "<Teams CART link>"   (also post captions into the Teams meeting)
@@ -16,6 +17,7 @@ param(
     [string]$CartUrl = "",
     [ValidateSet("both", "loopback", "mic")][string]$Capture = "both",
     [string]$AsrModel = "",
+    [string]$Device = "",
     [int]$Beam = 3,
     [switch]$LocalOnly
 )
@@ -64,6 +66,7 @@ $svcArgs = @("service.py", "--capture", $Capture)
 if ($Model -eq "light") { $svcArgs += @("--preset", "light") }
 else { $svcArgs += @("--interim-asr", "small") }   # turbo for final captions, small for the live grey line
 if ($AsrModel) { $svcArgs += @("--asr-model", $AsrModel) }
+if ($Device) { $svcArgs += @("--device", "`"$Device`"") }
 $svcArgs += @("--beam", "$Beam")
 if ($CartUrl) { $svcArgs += @("--cart-url", "`"$CartUrl`"") }
 Write-Host "Starting caption service (model loading takes up to a minute)..." -ForegroundColor Cyan

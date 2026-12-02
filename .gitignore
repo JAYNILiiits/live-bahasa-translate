@@ -10,3 +10,4 @@ links.txt
 !samples_synth/*.wav
 .venv/
 terms.txt
+public_url.txt

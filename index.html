@@ -61,9 +61,10 @@ button.alt{background:#243246;flex:.5}button:disabled{opacity:.45;cursor:default
    <label class="f">Model</label>
    <select id="model">
     <option value="small">Balanced · whisper-small (~0.5 GB)</option>
-    <option value="turbo">Accurate · large-v3-turbo (~1 GB+)</option>
+    <option value="turbo">Accurate · large-v3-turbo (big, needs 6 GB+ GPU)</option>
     <option value="base">Fast · whisper-base (~0.2 GB)</option>
    </select>
+   <div class="sub" style="margin-top:6px">4 GB graphics card or a laptop? Use Balanced.</div>
    <label class="chk"><input type="checkbox" id="usemic"> Also translate my microphone (use headphones)</label>
    <div class="btns"><button id="go">Start</button><button id="stop" class="alt" disabled>Stop</button></div>
    <div class="msg" id="hint">Click Start → choose <b>Entire screen</b> → tick <b>Also share system audio</b>. This captures Teams (app or browser) and anything else the PC plays.</div>
@@ -123,7 +124,7 @@ function progressFor(stepNo,label){
       if(p.status==="done"){f.l=f.t||f.l}
       let L=0,T=0; for(const k in files){L+=files[k].l;T+=files[k].t}
       const pct=T?Math.min(100,L/T*100):0;
-      step(stepNo,"run",`${label}: ${(L/1e6).toFixed(0)} / ${(T/1e6).toFixed(0)} MB (${pct.toFixed(0)}%)`,pct);
+      step(stepNo,"run",pct>=99.5?`Downloaded ✓ (${(T/1e6).toFixed(0)} MB). Loading into the GPU, the first time can take 1 to 3 minutes…`:`${label}: ${(L/1e6).toFixed(0)} / ${(T/1e6).toFixed(0)} MB (${pct.toFixed(0)}%)`,pct);
     } else if(p.status==="ready") step(stepNo,"run",`${label}: initialising…`,100);
   };
 }
@@ -153,7 +154,7 @@ const fail=(n,msg)=>{step(n,"err",msg);hint(msg,true);state("error","bad");$("go
 $("copy").onclick=()=>{navigator.clipboard.writeText($("link").value);$("copy").textContent="Copied ✓";setTimeout(()=>$("copy").textContent="Copy link",1500)};
 
 $("go").onclick=async()=>{
-  $("go").disabled=true; reset(); state("starting…","warn");
+  $("go").disabled=true; reset(); state("starting…","warn"); hint("Starting…");
   /* 1 capture */
   step(1,"run","choose Entire screen + share system audio…");
   let tab;
@@ -173,10 +174,16 @@ $("go").onclick=async()=>{
   const key=$("model").value; state("loading models…","warn");
   try{
     step(2,"run","starting download…",0);
-    const dev=hasGpu?{device:"webgpu",dtype:{encoder_model:"fp32",decoder_model_merged:"q4"}}:{dtype:"q8"};
+    let dev={dtype:"q8"};
+    if(hasGpu){
+      let f16=false; try{const ad=await navigator.gpu.requestAdapter(); f16=!!(ad&&ad.features.has("shader-f16"))}catch{}
+      dev={device:"webgpu",dtype:{encoder_model:key==="turbo"?(f16?"fp16":"q4"):"fp32",decoder_model_merged:"q4"}};
+    }
+    const wd=setTimeout(()=>step(2,"run","Still loading into the GPU. If this does not finish in a minute, press F5 and pick Balanced (small GPUs cannot hold the Accurate model).",100),120000);
     try{ asr=await pipeline("automatic-speech-recognition",MODELS[key],{...dev,progress_callback:progressFor(2,"Downloading")}); }
     catch(e){ if(!hasGpu) throw e; console.warn("webgpu failed",e); step(2,"run","GPU failed, retrying on CPU…",0);
       asr=await pipeline("automatic-speech-recognition",MODELS[key],{dtype:"q8",progress_callback:progressFor(2,"Downloading")}); }
+    finally{clearTimeout(wd)}
     step(2,"done","ready ("+key+")",100);
   }catch(e){streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));return fail(2,"Speech model failed: "+(e.message||e))}
   /* 3 translation */

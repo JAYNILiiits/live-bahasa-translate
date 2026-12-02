@@ -61,10 +61,12 @@ button.alt{background:#243246;flex:.5}button:disabled{opacity:.45;cursor:default
    <label class="f">Model</label>
    <select id="model">
     <option value="small">Balanced · whisper-small (~0.5 GB)</option>
-    <option value="turbo">Accurate · large-v3-turbo (big, needs 6 GB+ GPU)</option>
+    <option value="turbo">Accurate · large-v3-turbo (~1.3 GB on GPU, recent GPU)</option>
     <option value="base">Fast · whisper-base (~0.2 GB)</option>
    </select>
-   <div class="sub" style="margin-top:6px">4 GB graphics card or a laptop? Use Balanced.</div>
+   <label class="f">Translation</label>
+   <select id="mtsel"><option value="opus">Fast · Opus-MT (small, quick)</option><option value="nllb">Better · NLLB-200 (slower, larger)</option></select>
+   <label class="chk"><input type="checkbox" id="drafts"> Show live drafts (extra GPU work, slower finals)</label>
    <label class="chk"><input type="checkbox" id="usemic"> Also translate my microphone (use headphones)</label>
    <div class="btns"><button id="go">Start</button><button id="stop" class="alt" disabled>Stop</button></div>
    <div class="msg" id="hint">Click Start → choose <b>Entire screen</b> → tick <b>Also share system audio</b>. This captures Teams (app or browser) and anything else the PC plays.</div>
@@ -113,6 +115,7 @@ function addLine(o){
   d.children[0].textContent=o.src; d.children[1].textContent=o.en;
   $("list").prepend(d); while($("list").children.length>7) $("list").lastChild.remove();
   $("p").textContent=""; $("n").textContent=++lines;
+  return {s:d.children[0],e:d.children[1]};
 }
 /* download progress -> bar */
 function progressFor(stepNo,label){
@@ -145,7 +148,7 @@ if (viewerOf){
 
 /* ---------- host mode ---------- */
 function host(){
-let ctx, asr, mt, peer, conns=[], running=false, streams=[], queue=[], busy=false, level=0;
+let BEAMS=1, nllb=false, ctx, asr, mt, peer, conns=[], running=false, streams=[], queue=[], busy=false, level=0;
 const rid=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(36).padStart(2,"0")).join("");
 const send=m=>conns.forEach(c=>c.open&&c.send(m));
 const reset=()=>{[1,2,3,4].forEach(n=>step(n,"","waiting",0))};
@@ -171,13 +174,13 @@ $("go").onclick=async()=>{
   }
   step(1,"done",sub);
   /* 2 speech model */
-  const key=$("model").value; state("loading models…","warn");
+  const key=$("model").value; BEAMS=key==="base"?1:2; nllb=$("mtsel").value==="nllb"; state("loading models…","warn");
   try{
     step(2,"run","starting download…",0);
     let dev={dtype:"q8"};
     if(hasGpu){
       let f16=false; try{const ad=await navigator.gpu.requestAdapter(); f16=!!(ad&&ad.features.has("shader-f16"))}catch{}
-      dev={device:"webgpu",dtype:{encoder_model:key==="turbo"?(f16?"fp16":"q4"):"fp32",decoder_model_merged:"q4"}};
+      dev={device:"webgpu",dtype:{encoder_model:f16?"fp16":(key==="turbo"?"q4":"fp32"),decoder_model_merged:"q4"}};
     }
     const wd=setTimeout(()=>step(2,"run","Still loading into the GPU. If this does not finish in a minute, press F5 and pick Balanced (small GPUs cannot hold the Accurate model).",100),120000);
     try{ asr=await pipeline("automatic-speech-recognition",MODELS[key],{...dev,progress_callback:progressFor(2,"Downloading")}); }
@@ -189,12 +192,12 @@ $("go").onclick=async()=>{
   /* 3 translation */
   try{
     step(3,"run","starting download…",0);
-    mt=await pipeline("translation","Xenova/nllb-200-distilled-600M",{dtype:"q8",progress_callback:progressFor(3,"Downloading")});
+    mt=await pipeline("translation",nllb?"Xenova/nllb-200-distilled-600M":"Xenova/opus-mt-id-en",{dtype:"q8",progress_callback:progressFor(3,"Downloading")});
     step(3,"done","ready",100);
   }catch(e){streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));return fail(3,"Translation model failed: "+(e.message||e))}
   /* warm-up so first caption is not slow */
   step(4,"run","warming up…");
-  try{await asr(new Float32Array(16000),{language:"indonesian",task:"transcribe"});await mt(["Selamat pagi."],{src_lang:"ind_Latn",tgt_lang:"eng_Latn"})}catch{}
+  try{await asr(new Float32Array(16000),{language:"indonesian",task:"transcribe"});await translate("Selamat pagi.")}catch{}
   /* 4 live */
   peer=new Peer(rid());
   peer.on("open",id=>{$("link").value=location.origin+location.pathname+"#v="+id;$("share").classList.remove("hide")});
@@ -228,7 +231,7 @@ function startCapture(){
 
 /* energy VAD segmenter */
 function segmenter(node){
-  const SR=16000,FR=512,SIL=0.45*SR,MIN=0.4*SR,MAX=6*SR,PART=1.2*SR;
+  const SR=16000,FR=512,SIL=0.4*SR,MIN=0.4*SR,MAX=8*SR,PART=1.2*SR;
   let buf=[],n=0,silent=0,noise=0.003,inSp=false,lastPart=0,pre=[],carry=new Float32Array(0);
   const rms=a=>{let s=0;for(let i=0;i<a.length;i++)s+=a[i]*a[i];return Math.sqrt(s/a.length)};
   const flat=arr=>{const t=arr.reduce((s,a)=>s+a.length,0),o=new Float32Array(t);let k=0;for(const a of arr){o.set(a,k);k+=a.length}return o};
@@ -250,32 +253,49 @@ function segmenter(node){
     carry=x.slice(o);
   };
 }
+let lastSrc="";
+const mtq=[]; let mtBusy=false;
 function enqueue(audio,final){
-  if(!final){ if(queue.length) return }
+  if(!final){ if(!$("drafts").checked||queue.length||busy) return }
   else queue=queue.filter(q=>q.final);
-  queue.push({audio,final,t:performance.now()}); $("q").textContent=queue.length; pump();
+  queue.push({audio,final,t:performance.now()}); $("q").textContent=queue.length+mtq.length; pump();
 }
 const BAD=/thanks for watching|terima kasih telah menonton|terima kasih kerana menonton|subtitle|amara\.org|^\W*$/i;
 const collapse=t=>t.replace(/\b(\w+)(\s+\1\b){2,}/gi,"$1");
 async function pump(){
   if(busy) return; busy=true;
   while(queue.length){
-    const {audio,final,t}=queue.shift(); $("q").textContent=queue.length;
+    const {audio,final,t}=queue.shift(); $("q").textContent=queue.length+mtq.length;
     try{
+      let e=0; for(let i=0;i<audio.length;i++) e+=audio[i]*audio[i];
+      if(Math.sqrt(e/audio.length)<0.008) continue;
       const peak=audio.reduce((m,v)=>Math.max(m,Math.abs(v)),0)||1,g=Math.min(8,0.5/peak);
       if(g>1) for(let i=0;i<audio.length;i++) audio[i]*=g;
-      const r=await asr(audio,{language:"indonesian",task:"transcribe",num_beams:final?3:1});
+      const r=await asr(audio,{language:"indonesian",task:"transcribe",num_beams:final?BEAMS:1});
       const src=collapse((r.text||"").trim());
-      if(!src||BAD.test(src)) continue;
+      if(!src||BAD.test(src)||src===lastSrc) continue;
       if(!final){ $("p").textContent=src; send({t:"partial",src}); continue }
-      const parts=src.split(/(?<=[.!?])\s+/).filter(Boolean);
-      const out=await mt(parts,{src_lang:"ind_Latn",tgt_lang:"eng_Latn",max_new_tokens:128,repetition_penalty:1.15,no_repeat_ngram_size:3});
-      const en=collapse(out.map(o=>o.translation_text).join(" "));
-      const m={t:"final",src,en}; addLine(m); send(m);
-      $("lag").textContent=((performance.now()-t)/1000).toFixed(1)+"s";
+      lastSrc=src; send({t:"partial",src});
+      const h=addLine({src,en:"…"});
+      mtq.push({src,h,t}); drainMt();
     }catch(e){console.warn(e)}
   }
   busy=false;
+}
+async function drainMt(){
+  if(mtBusy) return; mtBusy=true;
+  while(mtq.length){
+    const {src,h,t}=mtq.shift();
+    try{ const en=await translate(src); h.e.textContent=en; send({t:"final",src,en}); $("lag").textContent=((performance.now()-t)/1000).toFixed(1)+"s"; }
+    catch(e){ console.warn(e); h.e.textContent="(translation failed)" }
+    $("q").textContent=queue.length+mtq.length;
+  }
+  mtBusy=false;
+}
+async function translate(src){
+  const parts=src.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const o=await mt(parts,nllb?{src_lang:"ind_Latn",tgt_lang:"eng_Latn",max_new_tokens:128,repetition_penalty:1.15,no_repeat_ngram_size:3}:{max_new_tokens:128,repetition_penalty:1.1,no_repeat_ngram_size:3});
+  return collapse(o.map(x=>x.translation_text).join(" "));
 }
 }
 </script></body></html>

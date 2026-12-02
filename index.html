@@ -22,10 +22,11 @@ select{background:#26323f}
 <header><h1>Live Bahasa → English captions</h1>
 <span id="hostctl">
  <select id="model"><option value="small">Balanced (whisper-small)</option><option value="turbo">Accurate (large-v3-turbo, big download)</option><option value="base">Fast (whisper-base)</option></select>
- <button id="go">Start (share Teams tab + mic)</button>
+ <label style="font-size:13px"><input type="checkbox" id="usemic"> also my mic</label>
+ <button id="go">Start (share screen + system audio)</button>
  <button id="stop" class="alt" disabled>Stop</button>
 </span></header>
-<div id="bar">Host: click Start, choose the Teams browser tab, and tick “Share tab audio”. Use headphones so your mic does not pick up the call.</div>
+<div id="bar">Host: click Start, choose “Entire screen”, tick “Also share system audio”. This captures everything the PC plays, including the Teams desktop app, so incoming Teams audio is translated. Mic is optional; use headphones if you turn it on.</div>
 <div id="share" class="hide">Viewer link (only people with this link can watch; Stop ends it): <input id="link" readonly></div>
 <div id="cap"><div id="p"></div><div id="list"></div></div>
 
@@ -71,9 +72,9 @@ $("go").onclick = async () => {
   try {
     bar("Capturing audio…");
     const tab = await navigator.mediaDevices.getDisplayMedia({video:true, audio:true});
-    if (!tab.getAudioTracks().length) { tab.getTracks().forEach(t=>t.stop()); throw new Error("No tab audio. Pick the Teams tab and tick “Share tab audio”."); }
+    if (!tab.getAudioTracks().length) { tab.getTracks().forEach(t=>t.stop()); throw new Error("No audio shared. Choose “Entire screen” and tick “Also share system audio” (or pick the Teams browser tab and tick “Also share tab audio”)."); }
     streams.push(tab);
-    try { streams.push(await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})); }
+    if ($("usemic").checked) try { streams.push(await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})); }
     catch { bar("Mic not allowed: only call audio will be translated."); }
 
     const gpu = !!navigator.gpu, key = $("model").value;

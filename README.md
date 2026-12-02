@@ -49,6 +49,18 @@ Keep the page open for the whole call. If the host closes it, sleeps the compute
 
 ---
 
+## Cloud engine (most reliable for continuous speech)
+
+The host can pick **Cloud: Azure Speech** in the Engine menu. Azure does streaming recognition and Indonesian to English
+translation on Microsoft's servers, so it keeps up with continuous speech and needs no GPU.
+
+1. In the Azure portal, create a **Speech** resource (free tier F0: 5 audio hours a month, then paid).
+2. Copy its **Key** and **Region** (for example `southeastasia`).
+3. On the page choose Engine = Cloud, paste the key and region, click Start. The key stays in that tab only.
+
+Privacy changes with this engine: the audio is sent to Microsoft while it runs. The local engine never sends audio anywhere.
+The free hours count every minute of streamed audio, silence included.
+
 ## Who can see the captions
 
 - Only people who have the viewer link. The link contains a random one-time session code.

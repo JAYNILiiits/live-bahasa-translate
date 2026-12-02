@@ -41,6 +41,7 @@ button.alt{background:#243246;flex:.5}button:disabled{opacity:.45;cursor:default
 #share{margin-top:12px}
 #share input{width:100%;background:#0b121b;color:#e8eef5;border:1px solid var(--line);border-radius:9px;padding:9px;font-size:12px}
 .hide{display:none!important}
+.in{width:100%;background:#0b121b;color:#e8eef5;border:1px solid var(--line);border-radius:9px;padding:9px;margin-top:6px;font-size:13px}
 .msg{font-size:13px;margin-top:10px;padding:9px 11px;border-radius:9px;background:#1b2330;color:#c6d3e2}
 .msg.bad{background:#3a1717;color:#ffb4b4}
 #cap{min-height:70vh}
@@ -58,6 +59,14 @@ button.alt{background:#243246;flex:.5}button:disabled{opacity:.45;cursor:default
  <div id="side">
   <div class="card" id="hostbox">
    <h2>Host controls</h2>
+   <label class="f">Engine</label>
+   <select id="engine"><option value="local">Local models (private, free, runs on this PC)</option><option value="azure">Cloud: Azure Speech (streaming, most reliable)</option></select>
+   <div id="azbox" class="hide">
+    <input id="azkey" class="in" type="password" placeholder="Azure Speech key" autocomplete="off">
+    <input id="azreg" class="in" placeholder="Region, e.g. southeastasia" autocomplete="off">
+    <div class="sub">Free tier (F0): 5 audio hours a month, then paid. Audio is sent to Microsoft while running. The key stays in this tab only.</div>
+   </div>
+   <div id="localbox">
    <label class="f">Model</label>
    <select id="model">
     <option value="small">Balanced · whisper-small (~0.5 GB)</option>
@@ -67,6 +76,7 @@ button.alt{background:#243246;flex:.5}button:disabled{opacity:.45;cursor:default
    <label class="f">Translation</label>
    <select id="mtsel"><option value="opus">Fast · Opus-MT (small, quick)</option><option value="nllb">Better · NLLB-200 (slower, larger)</option></select>
    <label class="chk"><input type="checkbox" id="drafts"> Show live drafts (extra GPU work, slower finals)</label>
+   </div>
    <label class="chk"><input type="checkbox" id="usemic"> Also translate my microphone (use headphones)</label>
    <div class="btns"><button id="go">Start</button><button id="stop" class="alt" disabled>Stop</button></div>
    <div class="msg" id="hint">Click Start → choose <b>Entire screen</b> → tick <b>Also share system audio</b>. This captures Teams (app or browser) and anything else the PC plays.</div>
@@ -148,12 +158,16 @@ if (viewerOf){
 
 /* ---------- host mode ---------- */
 function host(){
-let BEAMS=1, nllb=false, ctx, asr, mt, peer, conns=[], running=false, streams=[], queue=[], busy=false, level=0;
+let azRec, azPush, BEAMS=1, nllb=false, ctx, asr, mt, peer, conns=[], running=false, streams=[], queue=[], busy=false, level=0;
 const rid=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(36).padStart(2,"0")).join("");
 const send=m=>conns.forEach(c=>c.open&&c.send(m));
 const reset=()=>{[1,2,3,4].forEach(n=>step(n,"","waiting",0))};
 const fail=(n,msg)=>{step(n,"err",msg);hint(msg,true);state("error","bad");$("go").disabled=false};
 
+try{$("azkey").value=sessionStorage.getItem("azk")||"";$("azreg").value=sessionStorage.getItem("azr")||""}catch{}
+$("azkey").oninput=()=>{try{sessionStorage.setItem("azk",$("azkey").value)}catch{}};
+$("azreg").oninput=()=>{try{sessionStorage.setItem("azr",$("azreg").value)}catch{}};
+$("engine").onchange=()=>{const az=$("engine").value==="azure";$("azbox").classList.toggle("hide",!az);$("localbox").classList.toggle("hide",az)};
 $("copy").onclick=()=>{navigator.clipboard.writeText($("link").value);$("copy").textContent="Copied ✓";setTimeout(()=>$("copy").textContent="Copy link",1500)};
 
 $("go").onclick=async()=>{
@@ -173,6 +187,7 @@ $("go").onclick=async()=>{
     catch{sub+=" · mic blocked"}
   }
   step(1,"done",sub);
+  if($("engine").value==="azure") return runAzure();
   /* 2 speech model */
   const key=$("model").value; BEAMS=key==="base"?1:2; nllb=$("mtsel").value==="nllb"; state("loading models…","warn");
   try{
@@ -199,23 +214,61 @@ $("go").onclick=async()=>{
   step(4,"run","warming up…");
   try{await asr(new Float32Array(16000),{language:"indonesian",task:"transcribe"});await translate("Selamat pagi.")}catch{}
   /* 4 live */
+  startShare();
+  startCapture("local"); running=true; $("stop").disabled=false;
+  step(4,"done","listening — play or speak Bahasa");
+  state("LIVE","live"); hint("Live. Keep this tab open. Captions follow the audio; the grey line is a draft.");
+};
+function startShare(){
   peer=new Peer(rid());
   peer.on("open",id=>{$("link").value=location.origin+location.pathname+"#v="+id;$("share").classList.remove("hide")});
   peer.on("connection",c=>{conns.push(c);$("vw").textContent=conns.length;c.on("close",()=>{conns=conns.filter(x=>x!==c);$("vw").textContent=conns.length})});
   peer.on("error",e=>hint("Viewer relay issue ("+e.type+"). Local captions still work.",true));
-  startCapture(); running=true; $("stop").disabled=false;
-  step(4,"done","listening — play or speak Bahasa");
-  state("LIVE","live"); hint("Live. Keep this tab open. Captions follow the audio; the grey line is a draft.");
-};
+}
+async function runAzure(){
+  const key=$("azkey").value.trim(), reg=$("azreg").value.trim();
+  const stopAll=()=>{streams.forEach(x=>x.getTracks().forEach(t=>t.stop()));streams=[]};
+  if(!key||!reg){stopAll();return fail(2,"Enter the Azure Speech key and region first.")}
+  step(2,"run","loading Azure Speech SDK…",100); state("connecting…","warn");
+  try{
+    if(!window.SpeechSDK){
+      const urls=["https://cdn.jsdelivr.net/npm/microsoft-cognitiveservices-speech-sdk/distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js","https://aka.ms/csspeech/jsbrowserpackageraw"];
+      let ok=false;
+      for(const u of urls){ try{ await new Promise((res,rej)=>{const sc=document.createElement("script");sc.src=u;sc.onload=res;sc.onerror=rej;document.head.appendChild(sc)}); if(window.SpeechSDK){ok=true;break} }catch{} }
+      if(!ok) throw new Error("Could not load the Azure Speech SDK (network blocked?)");
+    }
+    const SDK=window.SpeechSDK;
+    const cfg=SDK.SpeechTranslationConfig.fromSubscription(key,reg);
+    cfg.speechRecognitionLanguage="id-ID"; cfg.addTargetLanguage("en");
+    azPush=SDK.AudioInputStream.createPushStream(SDK.AudioStreamFormat.getWaveFormatPCM(16000,16,1));
+    azRec=new SDK.TranslationRecognizer(cfg,SDK.AudioConfig.fromStreamInput(azPush));
+    azRec.recognizing=(s_,e)=>{const en=(e.result.translations&&e.result.translations.get("en"))||""; const t=en||e.result.text||""; if(t){$("p").textContent=t; send({t:"partial",src:t})}};
+    azRec.recognized=(s_,e)=>{
+      if(e.result.reason===SDK.ResultReason.TranslatedSpeech){
+        const src=e.result.text, en=e.result.translations.get("en");
+        if(src&&en){ addLine({src,en}); send({t:"final",src,en}); $("lag").textContent="live"; }
+      }
+    };
+    azRec.canceled=(s_,e)=>{ if(e.reason===SDK.CancellationReason.Error){ hint("Azure error: "+e.errorDetails+" (check key and region)",true); state("error","bad"); step(2,"err","Azure refused the connection"); } };
+    step(2,"run","connecting to Azure Speech…",100);
+    await new Promise((res,rej)=>azRec.startContinuousRecognitionAsync(res,rej));
+  }catch(e){ stopAll(); return fail(2,"Azure Speech failed: "+(e.message||e)) }
+  step(2,"done","Azure Speech connected (Indonesian → English)",100);
+  step(3,"done","translation is built in",100);
+  startShare(); startCapture("azure"); running=true; $("stop").disabled=false;
+  step(4,"done","listening — streaming to Azure");
+  state("LIVE","live"); hint("Live on Azure Speech. Keep this tab open. Free tier counts every minute of audio, including silence.");
+}
 $("stop").onclick=()=>{
   running=false; streams.forEach(s=>s.getTracks().forEach(t=>t.stop())); streams=[];
+  try{azRec&&azRec.stopContinuousRecognitionAsync();azPush&&azPush.close()}catch{} azRec=azPush=null;
   conns.forEach(c=>c.close()); conns=[]; peer&&peer.destroy(); ctx&&ctx.close();
   $("share").classList.add("hide"); $("stop").disabled=true; $("go").disabled=false;
   $("vw").textContent=0; $("q").textContent=0; $("lvl").style.width="0";
   state("stopped"); hint("Stopped. The viewer link is dead. Models stay cached; Start is fast next time.");
 };
 
-function startCapture(){
+function startCapture(mode){
   ctx=new AudioContext({sampleRate:16000});
   const mix=ctx.createGain();
   streams.forEach(s=>{if(s.getAudioTracks().length)ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks())).connect(mix)});
@@ -224,7 +277,14 @@ function startCapture(){
   ctx.audioWorklet.addModule(url).then(()=>{
     const w=new AudioWorkletNode(ctx,"r"); mix.connect(w);
     const sink=ctx.createGain(); sink.gain.value=0; w.connect(sink).connect(ctx.destination);
-    segmenter(w);
+    if(mode==="azure"){
+      w.port.onmessage=ev=>{
+        if(!running||!azPush) return;
+        const f=ev.data,o=new Int16Array(f.length); let e=0;
+        for(let i=0;i<f.length;i++){const v=Math.max(-1,Math.min(1,f[i]));o[i]=v*32767;e+=v*v}
+        level=level*0.8+Math.sqrt(e/f.length)*0.2; azPush.write(o.buffer);
+      };
+    } else segmenter(w);
   });
   (function tick(){ if(!running) return; $("lvl").style.width=Math.min(100,level*900)+"%"; requestAnimationFrame(tick) })();
 }

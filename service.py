@@ -545,6 +545,9 @@ def _capture_one(args, worker, state, audit, source, device, index, name, speake
             worker.finals.put(s)
         if not stop.is_set():
             say(source, False, "stopped")
+    except L.CaptureError as e:  # device would not open: one clear line, no traceback
+        say(source, False, str(e))
+        print(f"\n[{name}] {e}\n")
     except SystemExit as e:  # device not found: say so, keep the other source running
         say(source, False, str(e))
         print(f"\n[{name}] could not start: {e}")
@@ -736,9 +739,17 @@ def main():
     threading.Thread(target=sink, daemon=True).start()
 
     mgr = None if a.file else CaptureMgr(a, worker, state, audit)
-    ThreadingHTTPServer.allow_reuse_address = True
+    class QuietServer(ThreadingHTTPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+        def handle_error(self, request, client_address):  # a browser closing a tab is not an error
+            if isinstance(sys.exc_info()[1], (ConnectionError, BrokenPipeError, TimeoutError)):
+                return
+            super().handle_error(request, client_address)
+
     try:
-        srv = ThreadingHTTPServer((a.host, a.web_port), make_handler(access, state, hub, audit, mgr, engines))
+        srv = QuietServer((a.host, a.web_port), make_handler(access, state, hub, audit, mgr, engines))
     except OSError as e:
         print(f"ERROR: cannot open port {a.web_port}: {e}\nClose the other program using it, or pass --web-port.")
         sys.exit(3)

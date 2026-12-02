@@ -178,26 +178,72 @@ def list_devices():
                 print(f"[{i:>2}] {kind} {d['name']} ({d['maxInputChannels']} ch, {int(d['defaultSampleRate'])} Hz)")
 
 
+class CaptureError(RuntimeError):
+    """The audio device could not be opened. The message says why and what to try."""
+
+
+def _hint(source, errs):
+    why = "; ".join(errs[-3:])
+    if source == "mic":
+        return (f"Could not open the microphone ({why}). Windows may be blocking it: Settings > Privacy & security > "
+                "Microphone > allow desktop apps. Or another program holds it in exclusive mode.")
+    return (f"Could not open the call-audio device ({why}). Try another 'Call audio' device on the Audio tab, or in "
+            "Windows Sound settings > the device > Properties > Advanced, untick 'Allow applications to take "
+            "exclusive control'.")
+
+
+def _open_input(pa, info, make_cb):
+    """Open one capture device. WASAPI is strict about buffer size and sample format, so try the usual
+    combinations in turn. Returns (stream, format name)."""
+    import pyaudiowpatch as pyaudio
+    ch, rate = int(info["maxInputChannels"]), int(info["defaultSampleRate"])
+    last = None
+    for name, fmt, fpb in (("int16/512", pyaudio.paInt16, 512), ("int16/auto", pyaudio.paInt16, 0),
+                           ("int16/30ms", pyaudio.paInt16, int(rate * 0.03)),
+                           ("float32/512", pyaudio.paFloat32, 512), ("float32/auto", pyaudio.paFloat32, 0)):
+        try:
+            st = pa.open(format=fmt, channels=ch, rate=rate, input=True, input_device_index=info["index"],
+                         frames_per_buffer=fpb, stream_callback=make_cb(fmt == pyaudio.paFloat32))
+            return st, name
+        except OSError as e:
+            last = e
+    raise last
+
+
 def live_frames(source, device, index, stop, info_cb=None):
     """Yield (frame, wall_time). Windows loopback sends nothing while the system is silent,
     so when the device goes quiet we generate silence in real time; otherwise the VAD would
     never see the end of an utterance."""
     import pyaudiowpatch as pyaudio
     pa = shared_pa()
-    with _PA_LOCK:
-        info = pick_device(pa, source, device, index)
-    ch, rate = int(info["maxInputChannels"]), int(info["defaultSampleRate"])
     q = queue.Queue()
 
-    def cb(data, n, ti, st):
-        q.put(np.frombuffer(data, dtype=np.int16))
-        return (None, pyaudio.paContinue)
+    def make_cb(is_float):
+        def cb(data, n, ti, st):
+            x = np.frombuffer(data, dtype=np.float32 if is_float else np.int16)
+            q.put(x if is_float else x.astype(np.float32) / 32768.0)
+            return (None, pyaudio.paContinue)
+        return cb
 
     with _PA_LOCK:
-        stream = pa.open(format=pyaudio.paInt16, channels=ch, rate=rate, input=True,
-                         input_device_index=info["index"], frames_per_buffer=int(rate * 0.03),
-                         stream_callback=cb)
-    print(f"Capturing [{info['index']}] {info['name']} ({ch} ch, {rate} Hz)")
+        primary = pick_device(pa, source, device, index)
+        cands = [primary]
+        if source == "loopback" and index is None and not device:  # automatic choice: fall back to the others
+            cands += [d for d in _loopbacks(pa) if d["index"] != primary["index"]]
+    stream, info, errs = None, None, []
+    for cand in cands:
+        try:
+            with _PA_LOCK:
+                stream, how = _open_input(pa, cand, make_cb)
+            info = cand
+            break
+        except OSError as e:
+            errs.append(f"[{cand['index']}] {cand['name']}: {e}")
+            print(f"  could not open [{cand['index']}] {cand['name']}: {e}")
+    if stream is None:
+        raise CaptureError(_hint(source, errs))
+    ch, rate = int(info["maxInputChannels"]), int(info["defaultSampleRate"])
+    print(f"Capturing [{info['index']}] {info['name']} ({ch} ch, {rate} Hz, {how})")
     if info_cb:
         info_cb(info)
     rs, pend, idle = Resampler(rate), np.zeros(0, np.float32), False
@@ -206,7 +252,7 @@ def live_frames(source, device, index, stop, info_cb=None):
             try:
                 raw = q.get(timeout=0.032 if idle else 0.1)
                 idle = False
-                x = raw[: len(raw) // ch * ch].reshape(-1, ch).astype(np.float32).mean(axis=1) / 32768.0
+                x = raw[: len(raw) // ch * ch].reshape(-1, ch).mean(axis=1)
                 pend = np.concatenate([pend, rs(x)])
             except queue.Empty:
                 idle = True
@@ -216,8 +262,11 @@ def live_frames(source, device, index, stop, info_cb=None):
                 pend = pend[FRAME:]
     finally:
         with _PA_LOCK:
-            stream.stop_stream()
-            stream.close()
+            try:
+                stream.stop_stream()
+                stream.close()
+            except Exception:
+                pass
 
 
 # ------------------------------------------------------------------------ VAD ---

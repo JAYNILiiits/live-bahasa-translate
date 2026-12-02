@@ -76,7 +76,8 @@ Audio is processed on this PC and never uploaded. Nothing is saved: logs hold ti
 | Admin page shows "Loading models" for minutes | First run downloads about 2 to 5 GB; the page shows MB downloaded. Later starts are fast |
 | Public link missing or not opening | The launcher tries two tunnel protocols. If your network blocks both, use `-Lan` (same Wi-Fi) or `-LocalOnly` |
 | Service window closed | Run `.\start.bat` again and read the service window; paste its text if it repeats |
-| No captions | **Audio** tab: pick the loopback device Teams uses, Apply, play audio |
+| No captions | **Audio** tab: pick the loopback device Teams uses, Apply, play audio. Still nothing: run `python audio_check.py` while audio plays and use a device it marks SOUND |
+| "Unanticipated host error" (-9999) | Microphone: Windows Settings > Privacy & security > Microphone > allow desktop apps. Call audio: untick "Allow applications to take exclusive control" on the playback device. The app now tries other buffer settings and other devices by itself |
 | "CUDA libraries missing" note | `pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"` in the same Python |
 | Package install fails | Use Python 3.11 or 3.12 (3.14 often lacks packages) |
 | Own voice repeated | Use headphones, or **Mute mic** |

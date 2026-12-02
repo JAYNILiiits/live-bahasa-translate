@@ -3,164 +3,270 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Live Bahasa → English captions</title>
 <style>
-:root{color-scheme:dark}
-body{margin:0;font:16px system-ui,sans-serif;background:#0b0f14;color:#e8eef5}
-header{padding:14px 18px;border-bottom:1px solid #1d2733;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-h1{font-size:18px;margin:0;flex:1}
-button,select{background:#1a73e8;color:#fff;border:0;border-radius:8px;padding:9px 14px;font-size:14px;cursor:pointer}
-button.alt{background:#26323f} button:disabled{opacity:.5;cursor:default}
-select{background:#26323f}
-#bar{padding:10px 18px;font-size:13px;color:#9fb0c2;min-height:18px}
-#cap{padding:10px 18px 120px;max-width:980px;margin:auto}
-.l{margin:14px 0;padding-left:12px;border-left:3px solid #1a73e8}
-.l .s{color:#7d8da0;font-size:13px}.l .e{font-size:24px;line-height:1.35;font-weight:600}
-#p{color:#7d8da0;font-style:italic;font-size:20px;margin:10px 0}
-#share{padding:0 18px;font-size:13px;word-break:break-all}
-#share input{width:min(640px,90%);background:#111a24;color:#e8eef5;border:1px solid #26323f;border-radius:6px;padding:6px}
-.hide{display:none}
+:root{color-scheme:dark;--bg:#080c12;--card:#101823;--line:#1e2b3a;--mut:#7f90a4;--acc:#3b82f6;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,Segoe UI,sans-serif;background:radial-gradient(1200px 500px at 10% -10%,#12233a 0,transparent 60%),var(--bg);color:#e8eef5;min-height:100vh}
+.wrap{max-width:1180px;margin:auto;padding:18px;display:grid;grid-template-columns:360px 1fr;gap:18px}
+@media(max-width:900px){.wrap{grid-template-columns:1fr}}
+.top{grid-column:1/-1;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:20px;margin:0;flex:1}
+h1 small{display:block;font-size:12px;color:var(--mut);font-weight:400}
+.pill{padding:4px 10px;border-radius:99px;font-size:12px;background:#1a2636;color:var(--mut);display:inline-flex;gap:6px;align-items:center}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--mut);display:inline-block}
+.pill.ok i{background:var(--ok)}.pill.warn i{background:var(--warn)}.pill.bad i{background:var(--bad)}.pill.live i{background:var(--bad);animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin:0 0 12px}
+label.f{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+select{width:100%;background:#0b121b;color:#e8eef5;border:1px solid var(--line);border-radius:9px;padding:9px}
+.chk{display:flex;gap:8px;align-items:center;margin:10px 0;font-size:14px}
+.btns{display:flex;gap:8px;margin-top:12px}
+button{flex:1;background:var(--acc);color:#fff;border:0;border-radius:10px;padding:11px;font-size:15px;font-weight:600;cursor:pointer}
+button.alt{background:#243246;flex:.5}button:disabled{opacity:.45;cursor:default}
+.steps{list-style:none;margin:0;padding:0}
+.steps li{display:grid;grid-template-columns:26px 1fr;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.steps li:first-child{border-top:0}
+.dot{width:24px;height:24px;border-radius:50%;background:#1a2636;color:var(--mut);display:grid;place-items:center;font-size:12px;font-weight:700}
+.steps li.run .dot{background:var(--acc);color:#fff;animation:pulse 1.2s infinite}
+.steps li.done .dot{background:var(--ok);color:#04210f}
+.steps li.err .dot{background:var(--bad);color:#fff}
+.st{font-weight:600}.sub{font-size:12px;color:var(--mut);margin-top:2px;word-break:break-word}
+.bar{height:6px;background:#1a2636;border-radius:9px;margin-top:6px;overflow:hidden}
+.bar b{display:block;height:100%;width:0;background:linear-gradient(90deg,#3b82f6,#22d3ee);transition:width .2s}
+.meter{height:10px;background:#1a2636;border-radius:9px;overflow:hidden;margin-top:6px}
+.meter b{display:block;height:100%;width:0;background:linear-gradient(90deg,#22c55e,#f59e0b,#ef4444);transition:width .08s}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.stat{background:#0b121b;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.stat b{display:block;font-size:20px}.stat span{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
+#share{margin-top:12px}
+#share input{width:100%;background:#0b121b;color:#e8eef5;border:1px solid var(--line);border-radius:9px;padding:9px;font-size:12px}
+.hide{display:none!important}
+.msg{font-size:13px;margin-top:10px;padding:9px 11px;border-radius:9px;background:#1b2330;color:#c6d3e2}
+.msg.bad{background:#3a1717;color:#ffb4b4}
+#cap{min-height:70vh}
+#p{color:var(--mut);font-style:italic;font-size:19px;min-height:30px;margin-bottom:6px}
+.l{margin:12px 0;padding:6px 0 6px 14px;border-left:3px solid var(--acc);animation:in .25s}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+.l .s{color:var(--mut);font-size:13px}.l .e{font-size:26px;line-height:1.3;font-weight:600}
+.empty{color:var(--mut);padding:40px 6px;text-align:center}
 </style></head><body>
-<header><h1>Live Bahasa → English captions</h1>
-<span id="hostctl">
- <select id="model"><option value="small">Balanced (whisper-small)</option><option value="turbo">Accurate (large-v3-turbo, big download)</option><option value="base">Fast (whisper-base)</option></select>
- <label style="font-size:13px"><input type="checkbox" id="usemic"> also my mic</label>
- <button id="go">Start (share screen + system audio)</button>
- <button id="stop" class="alt" disabled>Stop</button>
-</span></header>
-<div id="bar">Host: click Start, choose “Entire screen”, tick “Also share system audio”. This captures everything the PC plays, including the Teams desktop app, so incoming Teams audio is translated. Mic is optional; use headphones if you turn it on.</div>
-<div id="share" class="hide">Viewer link (only people with this link can watch; Stop ends it): <input id="link" readonly></div>
-<div id="cap"><div id="p"></div><div id="list"></div></div>
+<div class="wrap">
+ <div class="top"><h1>Live Bahasa → English captions<small>Runs in your browser. Nothing is recorded or uploaded.</small></h1>
+  <span class="pill" id="gpu"><i></i><span>checking GPU…</span></span>
+  <span class="pill" id="state"><i></i><span>idle</span></span></div>
+
+ <div id="side">
+  <div class="card" id="hostbox">
+   <h2>Host controls</h2>
+   <label class="f">Model</label>
+   <select id="model">
+    <option value="small">Balanced · whisper-small (~0.5 GB)</option>
+    <option value="turbo">Accurate · large-v3-turbo (~1 GB+)</option>
+    <option value="base">Fast · whisper-base (~0.2 GB)</option>
+   </select>
+   <label class="chk"><input type="checkbox" id="usemic"> Also translate my microphone (use headphones)</label>
+   <div class="btns"><button id="go">Start</button><button id="stop" class="alt" disabled>Stop</button></div>
+   <div class="msg" id="hint">Click Start → choose <b>Entire screen</b> → tick <b>Also share system audio</b>. This captures Teams (app or browser) and anything else the PC plays.</div>
+  </div>
+
+  <div class="card" id="stepsbox" style="margin-top:14px">
+   <h2>Setup</h2>
+   <ul class="steps">
+    <li id="s1"><div class="dot">1</div><div><div class="st">Capture audio</div><div class="sub">waiting</div></div></li>
+    <li id="s2"><div class="dot">2</div><div><div class="st">Speech model</div><div class="sub">waiting</div><div class="bar"><b></b></div></div></li>
+    <li id="s3"><div class="dot">3</div><div><div class="st">Translation model</div><div class="sub">waiting</div><div class="bar"><b></b></div></div></li>
+    <li id="s4"><div class="dot">4</div><div><div class="st">Live</div><div class="sub">waiting</div></div></li>
+   </ul>
+   <label class="f">Audio level</label><div class="meter"><b id="lvl"></b></div>
+   <div class="stats">
+    <div class="stat"><b id="n">0</b><span>lines</span></div>
+    <div class="stat"><b id="lag">–</b><span>last delay</span></div>
+    <div class="stat"><b id="vw">0</b><span>viewers</span></div>
+    <div class="stat"><b id="q">0</b><span>queued</span></div>
+   </div>
+   <div id="share" class="hide"><label class="f">Viewer link (only people with it can watch; Stop kills it)</label>
+    <input id="link" readonly><div class="btns"><button id="copy" class="alt" style="flex:1">Copy link</button></div></div>
+  </div>
+ </div>
+
+ <div class="card" id="cap"><h2>Captions</h2><div id="p"></div><div id="list"><div class="empty" id="empty">Captions appear here once you press Start and audio plays.</div></div></div>
+</div>
 
 <script type="module">
-import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3";
+import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3";
 import { Peer } from "https://esm.sh/peerjs@1.5.4";
 const $ = id => document.getElementById(id);
-const bar = t => $("bar").textContent = t;
 const hash = new URLSearchParams(location.hash.slice(1));
 const viewerOf = hash.get("v");
 const MODELS = { base:"onnx-community/whisper-base", small:"onnx-community/whisper-small", turbo:"onnx-community/whisper-large-v3-turbo" };
-
+const state = (t,cls="") => { $("state").className="pill "+cls; $("state").lastChild.textContent=t; };
+const hint = (t,bad=false) => { $("hint").textContent=t; $("hint").className="msg"+(bad?" bad":""); };
+const step = (n,cls,sub,pct) => { const li=$("s"+n); li.className=cls; li.querySelector(".sub").textContent=sub; const b=li.querySelector(".bar b"); if(b&&pct!=null) b.style.width=pct+"%"; };
+const hasGpu = !!navigator.gpu;
+$("gpu").className="pill "+(hasGpu?"ok":"warn"); $("gpu").lastChild.textContent = hasGpu?"WebGPU available":"No WebGPU · CPU (slower)";
+let lines=0;
 function addLine(o){
-  const d = document.createElement("div"); d.className="l";
-  d.innerHTML = '<div class="s"></div><div class="e"></div>';
-  d.children[0].textContent = o.src; d.children[1].textContent = o.en;
-  $("list").prepend(d); while($("list").children.length>6) $("list").lastChild.remove();
-  $("p").textContent="";
+  $("empty")?.remove();
+  const d=document.createElement("div"); d.className="l";
+  d.innerHTML='<div class="s"></div><div class="e"></div>';
+  d.children[0].textContent=o.src; d.children[1].textContent=o.en;
+  $("list").prepend(d); while($("list").children.length>7) $("list").lastChild.remove();
+  $("p").textContent=""; $("n").textContent=++lines;
+}
+/* download progress -> bar */
+function progressFor(stepNo,label){
+  const files={};
+  return p=>{
+    if(p.file && (p.status==="progress"||p.status==="initiate"||p.status==="download"||p.status==="done")){
+      const f=files[p.file]||(files[p.file]={l:0,t:0});
+      if(p.status==="progress"){f.l=p.loaded||0;f.t=p.total||f.t}
+      if(p.status==="done"){f.l=f.t||f.l}
+      let L=0,T=0; for(const k in files){L+=files[k].l;T+=files[k].t}
+      const pct=T?Math.min(100,L/T*100):0;
+      step(stepNo,"run",`${label}: ${(L/1e6).toFixed(0)} / ${(T/1e6).toFixed(0)} MB (${pct.toFixed(0)}%)`,pct);
+    } else if(p.status==="ready") step(stepNo,"run",`${label}: initialising…`,100);
+  };
 }
 
 /* ---------- viewer mode ---------- */
 if (viewerOf){
-  $("hostctl").classList.add("hide");
-  bar("Connecting…");
-  const peer = new Peer();
-  peer.on("open", () => {
-    const c = peer.connect(viewerOf, {reliable:true});
-    c.on("open", () => bar("Connected. Captions appear here."));
-    c.on("data", m => { if (m.t==="final") addLine(m); else if (m.t==="partial") $("p").textContent=m.src; });
-    c.on("close", () => bar("Host stopped sharing."));
+  $("hostbox").classList.add("hide"); $("stepsbox").classList.add("hide");
+  $("p").textContent=""; state("connecting…","warn");
+  const peer=new Peer();
+  peer.on("open",()=>{
+    const c=peer.connect(viewerOf,{reliable:true});
+    c.on("open",()=>{state("connected","ok");$("empty").textContent="Connected. Waiting for speech…"});
+    c.on("data",m=>{ if(m.t==="final") addLine(m); else if(m.t==="partial") $("p").textContent=m.src; });
+    c.on("close",()=>{state("host stopped","bad");$("p").textContent=""});
   });
-  peer.on("error", e => bar("Cannot connect: " + e.type + " (is the host session still running?)"));
+  peer.on("error",e=>{state("cannot connect","bad");$("empty").textContent="Cannot connect ("+e.type+"). Is the host session still running? Ask for a fresh link."});
 } else host();
 
 /* ---------- host mode ---------- */
 function host(){
-let ctx, asr, mt, peer, conns=[], running=false, streams=[], queue=[], busy=false;
-const rid = () => Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(36).padStart(2,"0")).join("");
-const send = m => conns.forEach(c => c.open && c.send(m));
+let ctx, asr, mt, peer, conns=[], running=false, streams=[], queue=[], busy=false, level=0;
+const rid=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(36).padStart(2,"0")).join("");
+const send=m=>conns.forEach(c=>c.open&&c.send(m));
+const reset=()=>{[1,2,3,4].forEach(n=>step(n,"","waiting",0))};
+const fail=(n,msg)=>{step(n,"err",msg);hint(msg,true);state("error","bad");$("go").disabled=false};
 
-$("go").onclick = async () => {
-  $("go").disabled = true;
-  try {
-    bar("Capturing audio…");
-    const tab = await navigator.mediaDevices.getDisplayMedia({video:true, audio:true});
-    if (!tab.getAudioTracks().length) { tab.getTracks().forEach(t=>t.stop()); throw new Error("No audio shared. Choose “Entire screen” and tick “Also share system audio” (or pick the Teams browser tab and tick “Also share tab audio”)."); }
-    streams.push(tab);
-    if ($("usemic").checked) try { streams.push(await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})); }
-    catch { bar("Mic not allowed: only call audio will be translated."); }
+$("copy").onclick=()=>{navigator.clipboard.writeText($("link").value);$("copy").textContent="Copied ✓";setTimeout(()=>$("copy").textContent="Copy link",1500)};
 
-    const gpu = !!navigator.gpu, key = $("model").value;
-    bar("Loading speech model (first time downloads, then cached)…");
-    asr = await pipeline("automatic-speech-recognition", MODELS[key],
-      gpu ? {device:"webgpu", dtype:{encoder_model:"fp32", decoder_model_merged:"q4"}} : {dtype:"q8"});
-    bar("Loading translation model…");
-    mt = await pipeline("translation", "Xenova/nllb-200-distilled-600M", {dtype:"q8"});
-
-    peer = new Peer(rid());
-    peer.on("open", id => {
-      $("link").value = location.origin + location.pathname + "#v=" + id; $("share").classList.remove("hide");
-    });
-    peer.on("connection", c => { conns.push(c); c.on("close", () => conns = conns.filter(x=>x!==c)); });
-
-    startCapture(); running = true; $("stop").disabled = false;
-    bar((gpu ? "Running on your GPU. " : "No WebGPU: running on CPU (slower). ") + "Speak/play Bahasa; captions appear here.");
-  } catch(e){ bar("Error: " + e.message); $("go").disabled = false; }
+$("go").onclick=async()=>{
+  $("go").disabled=true; reset(); state("starting…","warn");
+  /* 1 capture */
+  step(1,"run","choose Entire screen + share system audio…");
+  let tab;
+  try{
+    tab=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});
+    if(!tab.getAudioTracks().length){tab.getTracks().forEach(t=>t.stop());return fail(1,"No audio shared. Start again, choose “Entire screen” and tick “Also share system audio”.")}
+  }catch(e){return fail(1,"Screen share cancelled or blocked.")}
+  streams.push(tab);
+  tab.getVideoTracks()[0].addEventListener("ended",()=>$("stop").click());
+  let sub="system audio ✓";
+  if($("usemic").checked){
+    try{streams.push(await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}}));sub+=" · mic ✓"}
+    catch{sub+=" · mic blocked"}
+  }
+  step(1,"done",sub);
+  /* 2 speech model */
+  const key=$("model").value; state("loading models…","warn");
+  try{
+    step(2,"run","starting download…",0);
+    const dev=hasGpu?{device:"webgpu",dtype:{encoder_model:"fp32",decoder_model_merged:"q4"}}:{dtype:"q8"};
+    try{ asr=await pipeline("automatic-speech-recognition",MODELS[key],{...dev,progress_callback:progressFor(2,"Downloading")}); }
+    catch(e){ if(!hasGpu) throw e; console.warn("webgpu failed",e); step(2,"run","GPU failed, retrying on CPU…",0);
+      asr=await pipeline("automatic-speech-recognition",MODELS[key],{dtype:"q8",progress_callback:progressFor(2,"Downloading")}); }
+    step(2,"done","ready ("+key+")",100);
+  }catch(e){streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));return fail(2,"Speech model failed: "+(e.message||e))}
+  /* 3 translation */
+  try{
+    step(3,"run","starting download…",0);
+    mt=await pipeline("translation","Xenova/nllb-200-distilled-600M",{dtype:"q8",progress_callback:progressFor(3,"Downloading")});
+    step(3,"done","ready",100);
+  }catch(e){streams.forEach(s=>s.getTracks().forEach(t=>t.stop()));return fail(3,"Translation model failed: "+(e.message||e))}
+  /* warm-up so first caption is not slow */
+  step(4,"run","warming up…");
+  try{await asr(new Float32Array(16000),{language:"indonesian",task:"transcribe"});await mt(["Selamat pagi."],{src_lang:"ind_Latn",tgt_lang:"eng_Latn"})}catch{}
+  /* 4 live */
+  peer=new Peer(rid());
+  peer.on("open",id=>{$("link").value=location.origin+location.pathname+"#v="+id;$("share").classList.remove("hide")});
+  peer.on("connection",c=>{conns.push(c);$("vw").textContent=conns.length;c.on("close",()=>{conns=conns.filter(x=>x!==c);$("vw").textContent=conns.length})});
+  peer.on("error",e=>hint("Viewer relay issue ("+e.type+"). Local captions still work.",true));
+  startCapture(); running=true; $("stop").disabled=false;
+  step(4,"done","listening — play or speak Bahasa");
+  state("LIVE","live"); hint("Live. Keep this tab open. Captions follow the audio; the grey line is a draft.");
 };
-$("stop").onclick = () => {
+$("stop").onclick=()=>{
   running=false; streams.forEach(s=>s.getTracks().forEach(t=>t.stop())); streams=[];
-  conns.forEach(c=>c.close()); peer && peer.destroy(); ctx && ctx.close();
-  $("share").classList.add("hide"); $("stop").disabled=true; $("go").disabled=false; bar("Stopped. Viewer link is dead.");
+  conns.forEach(c=>c.close()); conns=[]; peer&&peer.destroy(); ctx&&ctx.close();
+  $("share").classList.add("hide"); $("stop").disabled=true; $("go").disabled=false;
+  $("vw").textContent=0; $("q").textContent=0; $("lvl").style.width="0";
+  state("stopped"); hint("Stopped. The viewer link is dead. Models stay cached; Start is fast next time.");
 };
 
 function startCapture(){
-  ctx = new AudioContext({sampleRate:16000});
-  const mix = ctx.createGain();
-  streams.forEach(s => { if (s.getAudioTracks().length) ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks())).connect(mix); });
-  const code = `class R extends AudioWorkletProcessor{process(i){const c=i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor("r",R)`;
-  const url = URL.createObjectURL(new Blob([code],{type:"application/javascript"}));
-  ctx.audioWorklet.addModule(url).then(() => {
-    const w = new AudioWorkletNode(ctx,"r"); mix.connect(w);
-    const sink = ctx.createGain(); sink.gain.value=0; w.connect(sink).connect(ctx.destination);
+  ctx=new AudioContext({sampleRate:16000});
+  const mix=ctx.createGain();
+  streams.forEach(s=>{if(s.getAudioTracks().length)ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks())).connect(mix)});
+  const code=`class R extends AudioWorkletProcessor{process(i){const c=i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor("r",R)`;
+  const url=URL.createObjectURL(new Blob([code],{type:"application/javascript"}));
+  ctx.audioWorklet.addModule(url).then(()=>{
+    const w=new AudioWorkletNode(ctx,"r"); mix.connect(w);
+    const sink=ctx.createGain(); sink.gain.value=0; w.connect(sink).connect(ctx.destination);
     segmenter(w);
   });
+  (function tick(){ if(!running) return; $("lvl").style.width=Math.min(100,level*900)+"%"; requestAnimationFrame(tick) })();
 }
 
 /* energy VAD segmenter */
 function segmenter(node){
-  const SR=16000, FR=512, SIL=0.45*SR, MIN=0.4*SR, MAX=6*SR, PART=1.2*SR;
-  let buf=[], n=0, voiced=0, silent=0, noise=0.003, inSp=false, lastPart=0, pre=[];
+  const SR=16000,FR=512,SIL=0.45*SR,MIN=0.4*SR,MAX=6*SR,PART=1.2*SR;
+  let buf=[],n=0,silent=0,noise=0.003,inSp=false,lastPart=0,pre=[],carry=new Float32Array(0);
   const rms=a=>{let s=0;for(let i=0;i<a.length;i++)s+=a[i]*a[i];return Math.sqrt(s/a.length)};
-  const flat=(arr)=>{const t=arr.reduce((s,a)=>s+a.length,0),o=new Float32Array(t);let k=0;for(const a of arr){o.set(a,k);k+=a.length}return o};
-  let carry=new Float32Array(0);
-  node.port.onmessage = ev => {
+  const flat=arr=>{const t=arr.reduce((s,a)=>s+a.length,0),o=new Float32Array(t);let k=0;for(const a of arr){o.set(a,k);k+=a.length}return o};
+  node.port.onmessage=ev=>{
     if(!running) return;
     const x=new Float32Array(carry.length+ev.data.length); x.set(carry); x.set(ev.data,carry.length);
     let o=0;
-    for(; o+FR<=x.length; o+=FR){
-      const f=x.subarray(o,o+FR), r=rms(f), speech=r>Math.max(0.012,noise*3.5);
+    for(;o+FR<=x.length;o+=FR){
+      const f=x.subarray(o,o+FR),r=rms(f),speech=r>Math.max(0.012,noise*3.5);
+      level=level*0.8+r*0.2;
       if(!speech) noise=noise*0.95+r*0.05;
-      if(speech){ if(!inSp){inSp=true; buf=pre.slice(); n=buf.reduce((s,a)=>s+a.length,0); lastPart=0;} silent=0; }
+      if(speech){ if(!inSp){inSp=true;buf=pre.slice();n=buf.reduce((s,a)=>s+a.length,0);lastPart=0} silent=0 }
       else if(inSp) silent+=FR;
       if(inSp){ buf.push(f.slice()); n+=FR;
-        if(n-lastPart>PART && n>=MIN && silent===0){ lastPart=n; enqueue(flat(buf),false); }
-        if(silent>=SIL || n>=MAX){ if(n-silent>=MIN) enqueue(flat(buf),true); inSp=false; buf=[]; n=0; silent=0; pre=[]; }
-      } else { pre.push(f.slice()); if(pre.length>6) pre.shift(); }
+        if(n-lastPart>PART&&n>=MIN&&silent===0){lastPart=n;enqueue(flat(buf),false)}
+        if(silent>=SIL||n>=MAX){ if(n-silent>=MIN) enqueue(flat(buf),true); inSp=false;buf=[];n=0;silent=0;pre=[] }
+      } else { pre.push(f.slice()); if(pre.length>6) pre.shift() }
     }
     carry=x.slice(o);
   };
 }
-
-function enqueue(audio, final){
-  if(!final){ if(queue.length) return; }               // drop interim when busy
-  else queue = queue.filter(q=>q.final);                // drop stale interims
-  queue.push({audio,final}); pump();
+function enqueue(audio,final){
+  if(!final){ if(queue.length) return }
+  else queue=queue.filter(q=>q.final);
+  queue.push({audio,final,t:performance.now()}); $("q").textContent=queue.length; pump();
 }
 const BAD=/thanks for watching|terima kasih telah menonton|terima kasih kerana menonton|subtitle|amara\.org|^\W*$/i;
 const collapse=t=>t.replace(/\b(\w+)(\s+\1\b){2,}/gi,"$1");
 async function pump(){
   if(busy) return; busy=true;
   while(queue.length){
-    const {audio,final}=queue.shift();
+    const {audio,final,t}=queue.shift(); $("q").textContent=queue.length;
     try{
-      const peak=audio.reduce((m,v)=>Math.max(m,Math.abs(v)),0)||1, g=Math.min(8,0.5/peak);
+      const peak=audio.reduce((m,v)=>Math.max(m,Math.abs(v)),0)||1,g=Math.min(8,0.5/peak);
       if(g>1) for(let i=0;i<audio.length;i++) audio[i]*=g;
-      const r = await asr(audio,{language:"indonesian",task:"transcribe",num_beams:final?3:1});
-      const src = collapse((r.text||"").trim());
-      if(!src || BAD.test(src)) continue;
-      if(!final){ $("p").textContent=src; send({t:"partial",src}); continue; }
-      const parts = src.split(/(?<=[.!?])\s+/).filter(Boolean);
-      const out = await mt(parts,{src_lang:"ind_Latn",tgt_lang:"eng_Latn",max_new_tokens:128,repetition_penalty:1.15,no_repeat_ngram_size:3});
-      const en = collapse(out.map(o=>o.translation_text).join(" "));
+      const r=await asr(audio,{language:"indonesian",task:"transcribe",num_beams:final?3:1});
+      const src=collapse((r.text||"").trim());
+      if(!src||BAD.test(src)) continue;
+      if(!final){ $("p").textContent=src; send({t:"partial",src}); continue }
+      const parts=src.split(/(?<=[.!?])\s+/).filter(Boolean);
+      const out=await mt(parts,{src_lang:"ind_Latn",tgt_lang:"eng_Latn",max_new_tokens:128,repetition_penalty:1.15,no_repeat_ngram_size:3});
+      const en=collapse(out.map(o=>o.translation_text).join(" "));
       const m={t:"final",src,en}; addLine(m); send(m);
-    }catch(e){ console.warn(e); }
+      $("lag").textContent=((performance.now()-t)/1000).toFixed(1)+"s";
+    }catch(e){console.warn(e)}
   }
   busy=false;
 }

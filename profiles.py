@@ -7,6 +7,11 @@ The service measures the real GPU memory use after loading and shows it on the a
 """
 from __future__ import annotations
 
+import importlib.util
+import platform
+import subprocess
+import sys
+
 import b1core
 
 NLLB_600M = ("facebook/nllb-200-distilled-600M", "nllb-200-distilled-600M-ct2")
@@ -36,48 +41,105 @@ PROFILES = [
          asr="large-v3", asr_ct="float16", interim="small", beam=5, mt=NLLB_1P3B, mt_ct="float16", mt_beam=5,
          speed=2, accuracy=5, blurb="Highest accuracy. Adds delay; for workstations."),
 ]
+PROFILES += [
+    dict(id="mac_small", name="Mac Small", tag="8 GB Mac", device="mlx", min_mb=7500, try_mb=5500, est_gb=1.2,
+         asr="mlx-community/whisper-small-mlx", asr_ct=None, interim=None, beam=1, mt=NLLB_600M, mt_ct="int8", mt_beam=3,
+         speed=4, accuracy=3, blurb="Apple GPU speech model, small. Fast on any Apple Silicon Mac."),
+    dict(id="mac_turbo", name="Mac Turbo", tag="16 GB Mac", device="mlx", min_mb=15000, try_mb=7500, est_gb=2.8,
+         asr="mlx-community/whisper-large-v3-turbo", asr_ct=None, interim="mlx-community/whisper-small-mlx", beam=1,
+         mt=NLLB_600M, mt_ct="int8", mt_beam=4, speed=3, accuracy=4,
+         blurb="Large Whisper on the Apple GPU for finals, small for the live line. Fewer wrong words."),
+    dict(id="mac_large", name="Mac Large", tag="32 GB+ Mac", device="mlx", min_mb=30000, try_mb=15000, est_gb=4.5,
+         asr="mlx-community/whisper-large-v3-mlx", asr_ct=None, interim="mlx-community/whisper-small-mlx", beam=1,
+         mt=NLLB_600M, mt_ct="int8", mt_beam=5, speed=2, accuracy=5,
+         blurb="Full large Whisper on the Apple GPU. Highest accuracy on a Mac; more delay."),
+]
+NOT_AUTO = {"max", "mac_large"}  # never picked automatically: they add delay
 BY_ID = {p["id"]: p for p in PROFILES}
 ALIASES = {"light": "balanced", "turbo": "accurate", "auto": "auto"}
 
 
+def _sysctl(name):
+    try:
+        return subprocess.run(["sysctl", "-n", name], capture_output=True, text=True, timeout=3).stdout.strip()
+    except Exception:
+        return ""
+
+
 def detect_hw(force=None):
-    """{'gpu': name|None, 'vram_mb': float, 'cuda': bool}. `force` = 'cpu' ignores the GPU."""
-    g = None if force == "cpu" else b1core.gpu_info()
-    return {"gpu": g[0] if g else None, "vram_mb": g[1] if g else 0.0,
-            "cuda": bool(g) and b1core.cuda_device_count() > 0}
+    """What this computer offers. `force` = 'cpu' ignores the GPU.
+    gpu/vram_mb: NVIDIA GPU and its memory, or on a Mac the chip and its unified memory."""
+    if force == "cpu":
+        return {"gpu": None, "vram_mb": 0.0, "cuda": False, "mlx": False, "platform": "other",
+                "accel": "CPU only (forced)", "unit": "GPU"}
+    if sys.platform == "darwin":
+        ram = float(_sysctl("hw.memsize") or 0) / 1048576
+        arm = platform.machine() == "arm64"
+        mlx = arm and importlib.util.find_spec("mlx_whisper") is not None
+        chip = _sysctl("machdep.cpu.brand_string") or "Mac"
+        return {"gpu": f"{chip} (unified memory)" if arm else None, "vram_mb": ram if arm else 0.0, "cuda": False,
+                "mlx": mlx, "platform": "mac", "unit": "memory",
+                "accel": "Apple GPU (MLX)" if mlx else ("mlx-whisper not installed" if arm else "CPU (Intel Mac)")}
+    g = b1core.gpu_info()
+    cuda = bool(g) and b1core.cuda_device_count() > 0
+    return {"gpu": g[0] if g else None, "vram_mb": g[1] if g else 0.0, "cuda": cuda, "mlx": False,
+            "platform": "other", "unit": "GPU",
+            "accel": "CUDA ready" if cuda else ("CUDA libraries missing" if g else "no GPU")}
+
+
+def ladder(hw):
+    """Profile ids that make sense on this platform, lightest first."""
+    fam = "mlx" if hw.get("platform") == "mac" else "cuda"
+    return [p["id"] for p in PROFILES if p["device"] in ("cpu", fam)]
 
 
 def fit(p, hw):
     """'ok' | 'tight' | 'no' for one profile on this hardware."""
     if p["device"] == "cpu":
         return "ok"
-    if not hw["gpu"]:
+    if p["device"] == "cuda" and (hw.get("platform") == "mac" or not hw["gpu"]):
+        return "no"
+    if p["device"] == "mlx" and not hw.get("mlx"):
         return "no"
     mb = hw["vram_mb"]
     return "ok" if mb >= p["min_mb"] else ("tight" if mb >= p["try_mb"] else "no")
 
 
 def auto_profile(hw):
-    """Best profile that fits comfortably. Never picks 'max' on its own (it adds delay)."""
+    """Best profile that fits comfortably. Never picks one in NOT_AUTO (they add delay)."""
+    if hw.get("platform") == "mac":
+        if not hw.get("mlx"):
+            return "cpu"
+        best = "mac_small"
+        for pid in ladder(hw):
+            p = BY_ID[pid]
+            if p["device"] == "mlx" and pid not in NOT_AUTO and fit(p, hw) == "ok":
+                best = pid
+        return best
     if not hw["gpu"] or not hw["cuda"]:
         return "cpu"
     best = "cpu"
-    for p in PROFILES:
-        if p["id"] != "max" and p["device"] == "cuda" and fit(p, hw) == "ok":
-            best = p["id"]
+    for pid in ladder(hw):
+        p = BY_ID[pid]
+        if p["device"] == "cuda" and pid not in NOT_AUTO and fit(p, hw) == "ok":
+            best = pid
     return best if best != "cpu" else "lite"
 
 
 def resolve(name, hw):
     name = ALIASES.get(name, name) if name else "auto"
-    return auto_profile(hw) if name == "auto" else (name if name in BY_ID else auto_profile(hw))
+    if name == "auto" or name not in BY_ID or name not in ladder(hw):
+        return auto_profile(hw)
+    return name
 
 
 def fallback_chain(pid, hw):
     """The chosen profile first, then each lighter one that fits, ending on CPU."""
-    ids = [p["id"] for p in PROFILES]
+    ids = ladder(hw)
+    if pid not in ids:
+        pid = auto_profile(hw)
     i = ids.index(pid)
-    chain = [x for x in reversed(ids[: i + 1]) if x == pid or (BY_ID[x]["device"] == "cuda" and fit(BY_ID[x], hw) != "no")]
+    chain = [x for x in reversed(ids[: i + 1]) if x == pid or x == "cpu" or fit(BY_ID[x], hw) != "no"]
     if "cpu" not in chain:
         chain.append("cpu")
     return chain
@@ -86,16 +148,20 @@ def fallback_chain(pid, hw):
 def public_table(hw):
     out = []
     for p in PROFILES:
+        if p["id"] not in ladder(hw):
+            continue
         out.append({"id": p["id"], "name": p["name"], "tag": p["tag"], "blurb": p["blurb"], "fit": fit(p, hw),
                     "est_gb": p["est_gb"], "speed": p["speed"], "accuracy": p["accuracy"],
-                    "asr": p["asr"], "mt": p["mt"][0].split("/")[-1], "beam": p["beam"]})
+                    "asr": p["asr"].split("/")[-1], "mt": p["mt"][0].split("/")[-1], "beam": p["beam"]})
     return out
 
 
 if __name__ == "__main__":
     hw = detect_hw()
-    print(f"GPU: {hw['gpu'] or 'none'}  VRAM: {hw['vram_mb']:.0f} MB  CUDA usable: {hw['cuda']}")
+    print(f"GPU: {hw['gpu'] or 'none'}  memory: {hw['vram_mb']:.0f} MB  accelerator: {hw['accel']}")
     print(f"Auto pick: {auto_profile(hw)}\n")
     print(f"{'id':9} {'fit':6} {'speech model':16} {'translation':34} {'~GB':>4}  note")
     for p in PROFILES:
-        print(f"{p['id']:9} {fit(p, hw):6} {p['asr']:16} {p['mt'][0].split('/')[-1]:34} {p['est_gb']:4.1f}  {p['tag']}")
+        if p["id"] not in ladder(hw):
+            continue
+        print(f"{p['id']:9} {fit(p, hw):6} {p['asr'].split('/')[-1]:16} {p['mt'][0].split('/')[-1]:34} {p['est_gb']:4.1f}  {p['tag']}")

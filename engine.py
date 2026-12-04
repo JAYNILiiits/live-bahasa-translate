@@ -58,7 +58,8 @@ def gpu_used_mb():
 class EngineMgr:
     def __init__(self, a, worker, audit, load_stub=None):
         self.a, self.worker, self.audit, self.load_stub = a, worker, audit, load_stub
-        self.hw = P.detect_hw(a.hw) if a.engine != "stub" else {"gpu": None, "vram_mb": 0.0, "cuda": False}
+        self.hw = P.detect_hw(a.hw) if a.engine != "stub" else {"gpu": None, "vram_mb": 0.0, "cuda": False, "mlx": False,
+                                                                "platform": "other", "accel": "stub", "unit": "GPU"}
         self.lock = threading.Lock()
         self.busy = False
         self.ready = False
@@ -98,7 +99,8 @@ class EngineMgr:
                      "p95": round(lat[min(len(lat) - 1, int(len(lat) * 0.95))], 2), "last": round(self.lat[-1], 2)}
         pr = self.profile
         return {**self.public(), "profile": pr["id"] if pr else None, "requested": self.requested, "note": self.note,
-                "hw": {"gpu": self.hw["gpu"], "vram_mb": int(self.hw["vram_mb"]), "cuda": self.hw["cuda"]},
+                "hw": {"gpu": self.hw["gpu"], "vram_mb": int(self.hw["vram_mb"]), "cuda": self.hw["cuda"],
+                       "accel": self.hw["accel"], "unit": self.hw["unit"]},
                 "vram_used_mb": gpu_used_mb(), "vram_model_mb": self.vram_after,
                 "auto": P.auto_profile(self.hw), "profiles": P.public_table(self.hw), "latency": stats,
                 "models": ({"asr": pr["asr"], "interim": pr["interim"], "mt": pr["mt"][0].split("/")[-1],
@@ -152,9 +154,12 @@ class EngineMgr:
                 self.ready = True
                 return
             todo = P.fallback_chain(pid, self.hw)
-            if not self.hw["cuda"]:
+            if not (self.hw["cuda"] or self.hw.get("mlx")):
                 todo = ["cpu"]
-                if self.hw["gpu"]:
+                if self.hw["gpu"] and self.hw.get("platform") == "mac":
+                    self.note = ("The Apple GPU speech engine is not installed, so this runs on the CPU. "
+                                 "Fix: pip install mlx-whisper")
+                elif self.hw["gpu"]:
                     self.note = ("GPU found but CUDA 12 libraries are missing, so this runs on the CPU. Fix: "
                                  "pip install nvidia-cublas-cu12 \"nvidia-cudnn-cu12==9.*\"")
             last_err = None
@@ -193,24 +198,32 @@ class EngineMgr:
 
     def _load(self, p):
         a = self.a
-        device = "cuda" if p["device"] == "cuda" else "cpu"
-        if device == "cuda" and not self.hw["cuda"]:
+        kind = p["device"]  # cpu | cuda | mlx
+        device = "cuda" if kind == "cuda" else "cpu"  # translation model: MLX has no CTranslate2 backend, so CPU
+        if kind == "cuda" and not self.hw["cuda"]:
             raise CudaUnavailable("GPU found but CUDA 12 libraries are missing: run  pip install nvidia-cublas-cu12 \"nvidia-cudnn-cu12==9.*\"")
         terms, repl = b1core.load_terms(a.terms)
         beam = a.beam or p["beam"]
         asr_name = a.asr_model or p["asr"]
-        self._set(f"Loading speech model ({asr_name})", "First run downloads it; later starts take seconds")
-        asr = b1core.Asr(asr_name, device, a.compute_type or p["asr_ct"], beam=beam, terms=terms)
+        if kind == "mlx" and "/" not in asr_name:
+            asr_name = p["asr"]  # a faster-whisper name such as 'small' does not apply to MLX
+        short = asr_name.split("/")[-1]
+        self._set(f"Loading speech model ({short})", "First run downloads it; later starts take seconds")
+        if kind == "mlx":
+            asr = b1core.MlxAsr(asr_name, terms=terms)
+        else:
+            asr = b1core.Asr(asr_name, device, a.compute_type or p["asr_ct"], beam=beam, terms=terms)
         try:
             asr.warmup()
         except RuntimeError as e:
-            if device == "cuda" and any(k in str(e).lower() for k in ("cublas", "cudnn", "cuda")):
+            if kind == "cuda" and any(k in str(e).lower() for k in ("cublas", "cudnn", "cuda")):
                 raise CudaUnavailable(f"GPU decode failed ({e}). Run:  pip install nvidia-cublas-cu12 \"nvidia-cudnn-cu12==9.*\"")
             raise
         if p["interim"]:
-            self._set(f"Loading live-line model ({p['interim']})")
+            self._set(f"Loading live-line model ({p['interim'].split('/')[-1]})")
             try:
-                asr.interim = b1core.Asr(p["interim"], device, p["asr_ct"], beam=1, terms=terms)
+                asr.interim = (b1core.MlxAsr(p["interim"], terms=terms) if kind == "mlx"
+                               else b1core.Asr(p["interim"], device, p["asr_ct"], beam=1, terms=terms))
                 asr.interim.warmup()
             except Exception as e:  # noqa: BLE001
                 print(f"[engine] interim model skipped ({type(e).__name__}); the main model draws the live line")

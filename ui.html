@@ -144,7 +144,7 @@ function engRender(){const p=$('p-model');if(!ad){return}
  const d=ad,e=eng||d;p.innerHTML='';
  if(d.note)p.appendChild(el('div','note',d.note));
  const hw=el('div','card');hw.appendChild(el('h3','','This PC'));const k=el('div','kv');
- [['GPU',d.hw.gpu||'none (CPU mode)'],['GPU memory',d.hw.vram_mb?d.hw.vram_mb+' MB':'–'],['CUDA',d.hw.cuda?'ready':(d.hw.gpu?'libraries missing':'–')],
+ [[d.hw.unit=='memory'?'Chip':'GPU',d.hw.gpu||'none (CPU mode)'],[d.hw.unit=='memory'?'Memory (shared)':'GPU memory',d.hw.vram_mb?d.hw.vram_mb+' MB':'–'],['Accelerator',d.hw.accel||'–'],
   ['Running',d.models?d.models.asr+' + '+d.models.mt:(d.loading?'loading…':'nothing')]].forEach(r=>{k.appendChild(el('span','',r[0]));k.appendChild(el('span','',r[1]))});
  hw.appendChild(k);
  if(d.hw.vram_mb&&d.vram_used_mb!=null){const pc=Math.min(100,100*d.vram_used_mb/d.hw.vram_mb);hw.appendChild(el('div','bar')).appendChild(Object.assign(el('i'),{})).style.width=pc+'%';
@@ -173,8 +173,9 @@ function audLoad(){fetch('/api/devices'+Q).then(r=>r.json()).then(d=>{const a=$(
  const mk=(lab,id,opts,cur)=>{const r=el('div','row');r.appendChild(el('label','',lab));const s=document.createElement('select');s.id=id;
   opts.forEach(o=>{const e=document.createElement('option');e.value=o[0];e.textContent=o[1];if(String(o[0])==String(cur))e.selected=true;s.appendChild(e)});r.appendChild(s);a.appendChild(r)};
  const lb=d.devices.filter(x=>x.kind=='loopback').map(x=>[x.index,'['+x.index+'] '+x.name]),mc=d.devices.filter(x=>x.kind=='mic').map(x=>[x.index,'['+x.index+'] '+x.name]);
- mk('Call audio','dc',[['auto','Auto (default speakers)'],['off','Off']].concat(lb),d.sel.call);
+ mk('Call audio','dc',[['auto',d.platform=='darwin'?'Auto (BlackHole)':'Auto (default speakers)'],['off','Off']].concat(lb),d.sel.call);
  mk('My microphone','dm',[['off','Off'],['auto','Default microphone']].concat(mc),d.sel.mic);
+ if(d.hint){const h=el('small','warn',d.hint);h.style.display='block';h.style.margin='8px 0';a.appendChild(h)}
  a.appendChild(el('small','','Now: call = '+d.status.call.text+' · mic = '+d.status.mic.text));
  const r=el('div','row');const ap=el('button','pri','Apply');ap.onclick=()=>fetch('/api/capture'+Q,{method:'POST',body:JSON.stringify({call:$('dc').value,mic:$('dm').value})}).then(()=>{toast('Applied');setTimeout(audLoad,1500)});
  const rf=el('button','','Refresh');rf.onclick=audLoad;const mu=el('button','',muted?'Unmute mic':'Mute mic');

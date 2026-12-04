@@ -168,22 +168,111 @@ def pick_device(pa, source, name_substr=None, index=None):
     sys.exit("No loopback device found (is any playback device enabled?). Use --list and --device.")
 
 
-def list_devices():
-    pa = shared_pa()
-    with _PA_LOCK:
-        for i in range(pa.get_device_count()):
-            d = pa.get_device_info_by_index(i)
-            if d["maxInputChannels"] > 0:
-                kind = "LOOPBACK" if d.get("isLoopbackDevice") else "input   "
-                print(f"[{i:>2}] {kind} {d['name']} ({d['maxInputChannels']} ch, {int(d['defaultSampleRate'])} Hz)")
+IS_MAC = sys.platform == "darwin"
+MAC_LOOP_HINTS = ("blackhole", "soundflower", "loopback", "aggregate")
+MAC_SETUP = (
+    "macOS cannot record the sound a call plays without a free helper driver. One-time setup: "
+    "1) brew install blackhole-2ch (or download BlackHole 2ch from existential.audio). "
+    "2) Open Audio MIDI Setup > + > Create Multi-Output Device, tick your speakers/headphones and BlackHole 2ch. "
+    "3) System Settings > Sound > Output: choose that Multi-Output Device. "
+    "4) Pick BlackHole 2ch as 'Call audio' here. (Volume keys do not work on a Multi-Output Device; use the app's volume.)")
 
 
 class CaptureError(RuntimeError):
     """The audio device could not be opened. The message says why and what to try."""
 
 
+def _norm(d):
+    return {"index": d["index"], "name": d["name"], "ch": int(d["maxInputChannels"]),
+            "rate": int(d["defaultSampleRate"]), "kind": "loopback" if d.get("isLoopbackDevice") else "mic"}
+
+
+def _mac_devices():
+    import sounddevice as sd
+    out = []
+    for i, d in enumerate(sd.query_devices()):
+        if d["max_input_channels"] > 0:
+            low = d["name"].lower()
+            out.append({"index": i, "name": d["name"], "ch": int(d["max_input_channels"]),
+                        "rate": int(d["default_samplerate"]),
+                        "kind": "loopback" if any(h in low for h in MAC_LOOP_HINTS) else "mic"})
+    return out
+
+
+def capture_devices():
+    """Every capture device as {index, name, ch, rate, kind: 'loopback' (call audio) | 'mic'}."""
+    if IS_MAC:
+        return _mac_devices()
+    pa = shared_pa()
+    with _PA_LOCK:
+        out = []
+        for i in range(pa.get_device_count()):
+            d = pa.get_device_info_by_index(i)
+            if d["maxInputChannels"] > 0:
+                out.append(_norm(d))
+    return out
+
+
+def setup_hint():
+    """Text to show on the Audio tab when call audio cannot be captured yet (macOS without BlackHole)."""
+    try:
+        if IS_MAC and not any(d["kind"] == "loopback" for d in capture_devices()):
+            return MAC_SETUP
+    except Exception:
+        pass
+    return ""
+
+
+def list_devices():
+    for d in capture_devices():
+        kind = "LOOPBACK" if d["kind"] == "loopback" else "input   "
+        print(f"[{d['index']:>2}] {kind} {d['name']} ({d['ch']} ch, {d['rate']} Hz)")
+
+
+def _candidates(source, device, index):
+    """Devices to try, best first. With an automatic call-audio choice every loopback is a fallback."""
+    if IS_MAC:
+        devs = _mac_devices()
+        if index is not None:
+            hit = [d for d in devs if d["index"] == index]
+            if not hit:
+                raise CaptureError(f"No capture device with index {index}.")
+            return hit
+        if source == "mic":
+            mics = [d for d in devs if d["kind"] == "mic"]
+            if device:
+                mics = [d for d in mics if device.lower() in d["name"].lower()]
+            if not mics:
+                raise CaptureError("No microphone found.")
+            try:
+                import sounddevice as sd
+                dflt = sd.query_devices(kind="input")["name"]
+                mics.sort(key=lambda d: d["name"] != dflt)
+            except Exception:
+                pass
+            return mics[:1]
+        loops = [d for d in devs if d["kind"] == "loopback"]
+        if device:
+            loops = [d for d in loops if device.lower() in d["name"].lower()]
+        if not loops:
+            raise CaptureError(MAC_SETUP)
+        return loops
+    pa = shared_pa()
+    with _PA_LOCK:
+        primary = _norm(pick_device(pa, source, device, index))
+        cands = [primary]
+        if source == "loopback" and index is None and not device:
+            cands += [_norm(d) for d in _loopbacks(pa) if d["index"] != primary["index"]]
+    return cands
+
+
 def _hint(source, errs):
     why = "; ".join(errs[-3:])
+    if IS_MAC:
+        if source == "mic":
+            return (f"Could not open the microphone ({why}). macOS may be blocking it: System Settings > Privacy & "
+                    "Security > Microphone > allow your terminal app, then start again.")
+        return f"Could not open the call-audio device ({why}). " + MAC_SETUP
     if source == "mic":
         return (f"Could not open the microphone ({why}). Windows may be blocking it: Settings > Privacy & security > "
                 "Microphone > allow desktop apps. Or another program holds it in exclusive mode.")
@@ -193,10 +282,10 @@ def _hint(source, errs):
 
 
 def _open_input(pa, info, make_cb):
-    """Open one capture device. WASAPI is strict about buffer size and sample format, so try the usual
+    """Windows: open one device. WASAPI is strict about buffer size and sample format, so try the usual
     combinations in turn. Returns (stream, format name)."""
     import pyaudiowpatch as pyaudio
-    ch, rate = int(info["maxInputChannels"]), int(info["defaultSampleRate"])
+    ch, rate = info["ch"], info["rate"]
     last = None
     for name, fmt, fpb in (("int16/512", pyaudio.paInt16, 512), ("int16/auto", pyaudio.paInt16, 0),
                            ("int16/30ms", pyaudio.paInt16, int(rate * 0.03)),
@@ -210,13 +299,24 @@ def _open_input(pa, info, make_cb):
     raise last
 
 
-def live_frames(source, device, index, stop, info_cb=None):
-    """Yield (frame, wall_time). Windows loopback sends nothing while the system is silent,
-    so when the device goes quiet we generate silence in real time; otherwise the VAD would
-    never see the end of an utterance."""
+def open_device(info, q):
+    """Start capturing `info` into queue q as float32 arrays (channels interleaved).
+    Returns (close function, description). Raises OSError if the device will not open."""
+    if IS_MAC:
+        import sounddevice as sd
+        info["ch"] = min(info["ch"], 2)
+
+        def mcb(indata, frames, ti, status):
+            q.put(indata.reshape(-1).astype(np.float32))  # astype copies: sounddevice reuses the buffer
+        try:
+            st = sd.InputStream(device=info["index"], channels=info["ch"], samplerate=info["rate"], dtype="float32",
+                                blocksize=int(info["rate"] * 0.03), callback=mcb)
+            st.start()
+        except Exception as e:  # PortAudioError is not an OSError
+            raise OSError(str(e))
+        return (lambda: (st.stop(), st.close())), "coreaudio/float32"
     import pyaudiowpatch as pyaudio
     pa = shared_pa()
-    q = queue.Queue()
 
     def make_cb(is_float):
         def cb(data, n, ti, st):
@@ -224,25 +324,37 @@ def live_frames(source, device, index, stop, info_cb=None):
             q.put(x if is_float else x.astype(np.float32) / 32768.0)
             return (None, pyaudio.paContinue)
         return cb
-
     with _PA_LOCK:
-        primary = pick_device(pa, source, device, index)
-        cands = [primary]
-        if source == "loopback" and index is None and not device:  # automatic choice: fall back to the others
-            cands += [d for d in _loopbacks(pa) if d["index"] != primary["index"]]
-    stream, info, errs = None, None, []
-    for cand in cands:
+        stream, how = _open_input(pa, info, make_cb)
+
+    def close():
+        with _PA_LOCK:
+            try:
+                stream.stop_stream()
+                stream.close()
+            except Exception:
+                pass
+    return close, how
+
+
+def live_frames(source, device, index, stop, info_cb=None):
+    """Yield (frame, wall_time). Loopback devices send nothing while the system is silent,
+    so when the device goes quiet we generate silence in real time; otherwise the VAD would
+    never see the end of an utterance."""
+    q = queue.Queue()
+    close, info, how, errs = None, None, "", []
+    for cand in _candidates(source, device, index):
+        cand = dict(cand)
         try:
-            with _PA_LOCK:
-                stream, how = _open_input(pa, cand, make_cb)
+            close, how = open_device(cand, q)
             info = cand
             break
         except OSError as e:
             errs.append(f"[{cand['index']}] {cand['name']}: {e}")
             print(f"  could not open [{cand['index']}] {cand['name']}: {e}")
-    if stream is None:
+    if close is None:
         raise CaptureError(_hint(source, errs))
-    ch, rate = int(info["maxInputChannels"]), int(info["defaultSampleRate"])
+    ch, rate = info["ch"], info["rate"]
     print(f"Capturing [{info['index']}] {info['name']} ({ch} ch, {rate} Hz, {how})")
     if info_cb:
         info_cb(info)
@@ -261,12 +373,7 @@ def live_frames(source, device, index, stop, info_cb=None):
                 yield pend[:FRAME].copy(), time.monotonic()
                 pend = pend[FRAME:]
     finally:
-        with _PA_LOCK:
-            try:
-                stream.stop_stream()
-                stream.close()
-            except Exception:
-                pass
+        close()
 
 
 # ------------------------------------------------------------------------ VAD ---

@@ -218,6 +218,37 @@ class Asr:
         return text
 
 
+class MlxAsr(Asr):
+    """Whisper on the Apple GPU through MLX (Apple Silicon Macs). Greedy decoding with temperature
+    fallback; MLX Whisper has no beam search, so the beam setting does not apply here."""
+
+    def __init__(self, repo, terms=None):
+        import mlx_whisper
+        self.mlx, self.repo, self.beam = mlx_whisper, repo, 1
+        self.prompt = ("Istilah: " + ", ".join(terms) + ".") if terms else None
+        self.interim = None
+
+    def transcribe(self, audio, final=True):
+        audio = self._level(audio).astype("float32")
+        extra = dict(temperature=(0.0, 0.2, 0.4), compression_ratio_threshold=2.4,
+                     logprob_threshold=-1.0, no_speech_threshold=0.6) if final else dict(temperature=0.0)
+        r = self.mlx.transcribe(audio, path_or_hf_repo=self.repo, language="id", task="transcribe",
+                                condition_on_previous_text=False, initial_prompt=self.prompt,
+                                word_timestamps=False, verbose=None, **extra)
+        parts = []
+        segs = r.get("segments") or []
+        for s in segs:
+            if s.get("no_speech_prob", 0.0) > 0.6 and s.get("avg_logprob", 0.0) < -1.0:
+                continue
+            parts.append(s.get("text", "").strip())
+        text = " ".join(p for p in parts if p).strip() if segs else str(r.get("text", "")).strip()
+        text = collapse_loops(text)
+        low = text.lower().strip(" .!?,")
+        if len(low) < 60 and any(h in low for h in HALLUCINATIONS):
+            return ""
+        return text
+
+
 # --------------------------------------------------------------- translators ---
 def ensure_nllb_ct2(ct_dir=NLLB_CT2_DIR, hf=NLLB_HF):
     ct_dir = Path(ct_dir)

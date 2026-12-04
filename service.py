@@ -314,7 +314,8 @@ def make_handler(access, state, hub, audit, mgr=None, engines=None):
                     devs = list_capture_devices()
                 except Exception as e:
                     return self._send(500, {"error": str(e)})
-                return self._send(200, {"devices": devs, "sel": mgr.sel, "status": mgr.st, "mic_muted": state.mic_muted})
+                return self._send(200, {"devices": devs, "sel": mgr.sel, "status": mgr.st, "mic_muted": state.mic_muted,
+                                        "hint": L.setup_hint(), "platform": sys.platform})
             if path == "/api/engine":
                 if user["role"] != "admin" or engines is None:
                     return self._send(403, {"error": "admin only"})
@@ -560,15 +561,7 @@ def _capture_one(args, worker, state, audit, source, device, index, name, speake
 
 
 def list_capture_devices():
-    pa = L.shared_pa()
-    out = []
-    with L._PA_LOCK:
-        for i in range(pa.get_device_count()):
-            d = pa.get_device_info_by_index(i)
-            if d["maxInputChannels"] > 0:
-                out.append({"index": i, "name": d["name"], "rate": int(d["defaultSampleRate"]),
-                            "kind": "loopback" if d.get("isLoopbackDevice") else "mic"})
-    return out
+    return [{"index": d["index"], "name": d["name"], "rate": d["rate"], "kind": d["kind"]} for d in L.capture_devices()]
 
 
 class CaptureMgr:
@@ -640,6 +633,7 @@ def main():
     ap.add_argument("--ingest-key", default=None)
     ap.add_argument("--engine", choices=["real", "stub"], default="real")
     ap.add_argument("--hw", choices=["cuda", "cpu"], default=None)
+    ap.add_argument("--quiet", action="store_true", help="do not print caption text to the console")
     ap.add_argument("--asr-model", default=None)
     ap.add_argument("--compute-type", default=None)
     ap.add_argument("--beam", type=int, default=None, help="beam size for final captions (default: from the profile)")
@@ -734,7 +728,8 @@ def main():
             logf.write(json.dumps({k: v for k, v in pub.items() if k not in ("src", "en")},
                                   ensure_ascii=False) + "\n")  # latency only; no transcript on disk
             logf.flush()
-            print(f"[{ev.get('name', '?')}] {ev['lat_ready_s']:.2f}s  {ev['src']}  ->  {ev['en']}")
+            if not a.quiet:
+                print(f"[{ev.get('name', '?')}] {ev['lat_ready_s']:.2f}s  {ev['src']}  ->  {ev['en']}")
 
     threading.Thread(target=sink, daemon=True).start()
 

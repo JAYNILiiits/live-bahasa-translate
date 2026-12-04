@@ -15,7 +15,37 @@ This installs Python if it is missing, downloads the project, installs the packa
 your GPU, starts the service and opens the **Admin page**. The first run downloads the models; later starts take seconds.
 Already have the folder? Run `.\start.bat` inside it.
 
-## Pick a model for your hardware
+## Mac (Apple Silicon recommended)
+
+Paste in **Terminal**:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/JAYNILiiits/live-bahasa-translate/main/install.sh | bash
+```
+
+Already have the folder? Run `bash start.sh` inside it (`bash start.sh --help` lists the options).
+
+**One-time audio setup.** macOS cannot record the sound a call plays without a free helper driver:
+
+1. `brew install blackhole-2ch` (the launcher offers to do this).
+2. Open **Audio MIDI Setup**, press **+**, **Create Multi-Output Device**, tick your speakers or headphones and **BlackHole 2ch**.
+3. **System Settings > Sound > Output**: choose that Multi-Output Device. Volume keys do not work on it; set volume in the app.
+4. On the Admin page, **Audio** tab, set Call audio to **BlackHole 2ch** (Auto finds it).
+5. First microphone use: allow your terminal under **System Settings > Privacy & Security > Microphone**.
+
+**Models on a Mac** are picked by unified memory. The speech model runs on the Apple GPU (MLX); translation runs on the CPU.
+
+| Profile | Memory | Speech model | Use it when |
+|---|---|---|---|
+| CPU only | any | Whisper small (int8) | Intel Mac; slow |
+| Mac Small | 8 GB+ | Whisper small | 8 GB Macs |
+| **Mac Turbo** | 16 GB+ | Whisper large-v3-turbo | **default for 16 GB and up** |
+| Mac Large | 32 GB+ | Whisper large-v3 | highest accuracy, more delay; never picked automatically |
+
+Mac support was tested only against simulated devices. It has not been run on a real Mac, and delay and accuracy on
+Apple chips are unmeasured. Report what you see.
+
+## Pick a model for your hardware (Windows / NVIDIA)
 
 The Admin page has a **Model** tab. It shows your GPU, its memory, and a profile for each size. Switch live; captions
 pause for a moment while the new models load. If a profile does not fit, the service drops to the next lighter one by itself.
@@ -79,6 +109,8 @@ Audio is processed on this PC and never uploaded. Nothing is saved: logs hold ti
 | No captions | **Audio** tab: pick the loopback device Teams uses, Apply, play audio. Still nothing: run `python audio_check.py` while audio plays and use a device it marks SOUND |
 | "Unanticipated host error" (-9999) | Microphone: Windows Settings > Privacy & security > Microphone > allow desktop apps. Call audio: untick "Allow applications to take exclusive control" on the playback device. The app now tries other buffer settings and other devices by itself |
 | "CUDA libraries missing" note | `pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"` in the same Python |
+| Mac: no call audio (BlackHole missing) | Do the audio setup above, then run `python3 audio_check.py` while audio plays |
+| Mac: microphone silent | System Settings > Privacy & Security > Microphone > allow your terminal app |
 | Package install fails | Use Python 3.11 or 3.12 (3.14 often lacks packages) |
 | Own voice repeated | Use headphones, or **Mute mic** |
 | Slang translated too literally | Known limit of the translation model |

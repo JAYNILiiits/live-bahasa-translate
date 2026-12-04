@@ -120,3 +120,17 @@ Audio is processed on this PC and never uploaded. Nothing is saved: logs hold ti
 `push.bat "message"` commits and pushes to GitHub. `publish.bat` was the one-time repo setup.
 `index.html` is an older browser-only version (https://jayniliiits.github.io/live-bahasa-translate/): slower and less
 reliable than the desktop app; use the desktop app for real calls. More detail in `docs/DETAILS.md`.
+
+## Uninstall (frees all the storage)
+
+Windows, PowerShell:
+```powershell
+irm https://raw.githubusercontent.com/JAYNILiiits/live-bahasa-translate/main/uninstall.ps1 | iex
+```
+Mac, Terminal:
+```bash
+curl -fsSL https://raw.githubusercontent.com/JAYNILiiits/live-bahasa-translate/main/uninstall.sh | bash
+```
+Each asks once, then removes the project folder, the downloaded models and the packages it installed. Python itself, torch,
+transformers, numpy and scipy are left alone. Models other programs share from the Hugging Face cache with names containing
+whisper, nllb, opus-mt-id-en or silero are removed too and re-download if needed.
